@@ -1,8 +1,9 @@
 
 # J-Novel Club Crosspoint Plug-In
 
-Download the EPUBs you own on J-Novel Club straight to the reader. This only
-fetches volumes already in your library; it does not order books or buy coins.
+Download the EPUBs you own on J-Novel Club straight to the reader. If you
+turn it on, the reader can also buy volumes with J-Novel Coins you already
+have. It never buys coins.
 
 This plugin has relied on https://github.com/Anpanator/jnc-downloader and uses the same license.
 
@@ -28,6 +29,9 @@ the device web page. Firmware without dessen apps can't run it.
 - **Optimizer switch on the reader**, and if the optimizer server doesn't
   answer, the download comes straight from J-Novel Club instead of failing.
 - **Expired sign-ins are renewed** without any action from you.
+- **Buy with coins (optional, off by default).** A series can list the
+  volumes you don't own and buy one with your J-Novel Coins, after showing the
+  price and your balance and asking you to confirm.
 
 ## Set up
 
@@ -46,7 +50,11 @@ and password can only be set from the browser.
    download straight from J-Novel Club (for example while the server is
    down), tick it to go back. It takes
    effect right away, on the reader too, without pressing Save.
-4. Tap **Test** (it checks the J-Novel Club sign-in, and the optimizer password
+4. Optional: tick **Buy volumes with coins on the reader** to let the reader
+   spend your J-Novel Coins (see "Buying with coins" below). It is off by
+   default, asks you to confirm when you tick it, and takes effect right away.
+   The reader can turn it off but not on.
+5. Tap **Test** (it checks the J-Novel Club sign-in, and the optimizer password
    if you set a server), then **Save**.
 
 ## Direct or through the optimizer
@@ -87,6 +95,29 @@ and password can only be set from the browser.
 7. **Settings and account** also turns the optimizer server on or off. The
    server's URL and password are still set on the web page. If the optimizer
    doesn't answer, the app downloads straight from J-Novel Club and says so.
+
+### Buying with coins
+
+Only when **Buy volumes with coins on the reader** is ticked on the web page.
+
+1. Open a series. The first row is **Buy a volume of this series with coins**.
+2. The app asks J-Novel Club for every volume of the series and lists the ones
+   not in your library. Volumes not released yet are marked **Preorder**, with
+   their release date.
+3. Press Confirm on a volume. The app shows its price, your coins, and what
+   is left after buying. **Don't buy** is selected first, so pressing Confirm
+   again buys nothing. To buy, press Down to **Buy for N coins**, then Confirm.
+   On a touch screen, the first tap on **Buy for N coins** only selects it.
+4. A bought volume downloads right away (a preorder downloads once it is
+   out). It appears in the series' list the next time the app starts, or after
+   **Refresh library**.
+
+If you don't have enough coins, the app says so and offers no Buy button.
+Coins can only be bought on j-novel.club. Spent coins can't be given back from
+the reader; J-Novel Club decides on refunds. If the reader loses the
+connection while buying, it can't tell whether the purchase went through:
+refresh the library before trying again. With buying on, anyone holding the
+reader can spend your coins.
 
 While a volume downloads, or the app checks for new purchases, the screen does
 not respond and there is no progress bar; the firmware does not offer either to apps yet. If the
@@ -138,6 +169,9 @@ J-Novel Club in dessen's desktop runner.
   `library-prefs.json` in the plugin's folder.
 - Your credentials and the optimizer password are stored in plain text on the
   SD card, so keep the card somewhere safe.
+- Buying uses J-Novel Club's undocumented API (the same calls as
+  jnc-downloader). If J-Novel Club changes it, buying may stop working until
+  the plugin is updated; downloads of owned volumes are not affected.
 
 ## Clear
 

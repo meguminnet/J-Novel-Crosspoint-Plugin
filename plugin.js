@@ -10,8 +10,9 @@
 // reader downloads them straight to the SD card. Hidden series only affect
 // this page; the reader app lists everything.
 //
-// Ordering books and buying coins are deliberately not supported: this plugin
-// only fetches what you already own.
+// Buying volumes with coins you already have is possible on the reader once
+// "Buy volumes with coins on the reader" is ticked here (off by default).
+// Buying coins with money is deliberately not supported.
 CrossPoint.registerPlugin(async (container, api) => {
   const CONFIG_PATH = api.dir + '/config.json';
   const LOGIN_URL = 'https://labs.j-novel.club/app/v2/auth/login?format=json';
@@ -42,6 +43,8 @@ CrossPoint.registerPlugin(async (container, api) => {
     '<span class="setting-control"><input type="password" id="jn-key" name="optimizer-password" autocomplete="new-password" data-lpignore="true" data-1p-ignore></span></div>' +
     '<div class="setting-row"><label class="setting-name" for="jn-use">Use the optimizer server</label>' +
     '<span class="setting-control"><input type="checkbox" id="jn-use"></span></div>' +
+    '<div class="setting-row"><label class="setting-name" for="jn-buy">Buy volumes with coins on the reader</label>' +
+    '<span class="setting-control"><input type="checkbox" id="jn-buy"></span></div>' +
     '<div class="setting-row">' +
     '<button type="button" class="btn-small btn-add" id="jn-save">Save</button> ' +
     '<button type="button" class="btn-small" id="jn-test">Test</button> ' +
@@ -56,7 +59,10 @@ CrossPoint.registerPlugin(async (container, api) => {
     '(OPTIMIZER_PASSWORD). ' +
     'The optimizer server\'s code and setup guide are at '  +
     '<a href="https://github.com/meguminnet/Matcha-Epub-Optimizer" target="_blank" rel="noopener noreferrer">github.com/meguminnet/Matcha-Epub-Optimizer</a>. ' +
-    'Credentials are stored in plain text on the SD card.</p>' +
+    'Credentials are stored in plain text on the SD card. ' +
+    'With "Buy volumes with coins on the reader" ticked, a series on the reader offers the volumes you ' +
+    'don\'t own and buys one with your J-Novel Coins after you confirm on the reader. ' +
+    'Anyone holding the reader could then spend your coins. Coins can only be bought on j-novel.club.</p>' +
     '<h3 style="margin:0.8em 0 0.2em">Library</h3>' +
     '<p id="jn-lib-status" style="color:#666">The reader pages through your library 10 volumes at a time, newest first. Here you can browse by series, search and send several volumes at once.</p>' +
     '<div class="setting-row">' +
@@ -92,6 +98,7 @@ CrossPoint.registerPlugin(async (container, api) => {
   //                          password when it is in use, else J-Novel Club and "".
   //                          server_key is emptied when off so the optimizer
   //                          password is never sent to J-Novel Club.
+  //   buy_with_coins         "on" / "off": the reader app may spend coins
   function deviceKeys(server, optimizerKey, use) {
     return use === 'on' && server
       ? { server_key: optimizerKey, api_base: server }
@@ -117,7 +124,8 @@ CrossPoint.registerPlugin(async (container, api) => {
     if (use === 'on' && server && !optimizerKey) {
       throw new Error('optimizer password is required while the optimizer is in use');
     }
-    return Object.assign({ email, password, server, optimizer_key: optimizerKey, use_server: use },
+    const buy = el('jn-buy').checked ? 'on' : 'off';
+    return Object.assign({ email, password, server, optimizer_key: optimizerKey, use_server: use, buy_with_coins: buy },
       deviceKeys(server, optimizerKey, use));
   }
 
@@ -127,7 +135,8 @@ CrossPoint.registerPlugin(async (container, api) => {
     const server = cfg.server || '';
     const optimizerKey = cfg.optimizer_key !== undefined ? cfg.optimizer_key : (cfg.server_key || '');
     const use = cfg.use_server === 'on' || cfg.use_server === 'off' ? cfg.use_server : (server ? 'on' : 'off');
-    return Object.assign({}, cfg, { server, optimizer_key: optimizerKey, use_server: use },
+    const buy = cfg.buy_with_coins === 'on' ? 'on' : 'off';
+    return Object.assign({}, cfg, { server, optimizer_key: optimizerKey, use_server: use, buy_with_coins: buy },
       deviceKeys(server, optimizerKey, use));
   }
 
@@ -285,6 +294,7 @@ CrossPoint.registerPlugin(async (container, api) => {
       el('jn-server').value = '';
       el('jn-key').value = '';
       el('jn-use').checked = false;
+      el('jn-buy').checked = false;
       clearBtn.style.display = 'none';
       token = null;
       tokenFor = '';
@@ -759,6 +769,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     el('jn-server').value = cfg.server;
     el('jn-key').value = cfg.optimizer_key;
     el('jn-use').checked = cfg.use_server === 'on';
+    el('jn-buy').checked = cfg.buy_with_coins === 'on';
     clearBtn.style.display = '';
     // Settings saved by an older version lack keys this version uses; write
     // them so on-device downloads keep working.
@@ -799,6 +810,35 @@ CrossPoint.registerPlugin(async (container, api) => {
       clearBtn.style.display = '';
       status('Saved: downloads now come ' + modeText(cfg));
     } catch (e) {
+      status('Error: ' + e.message);
+    }
+  };
+
+  // Also takes effect right away. Turning it on asks first: it lets the
+  // reader spend coins.
+  el('jn-buy').onchange = async () => {
+    const box = el('jn-buy');
+    if (box.checked && typeof confirm === 'function' &&
+        !confirm('Let the reader buy volumes with your J-Novel Coins? Each purchase still needs a confirmation on the reader.')) {
+      box.checked = false;
+      return;
+    }
+    let cfg;
+    try {
+      cfg = currentConfig();
+    } catch (e) {
+      box.checked = !box.checked;
+      status('Not saved yet: ' + e.message + '. Fix it, then Save.');
+      return;
+    }
+    try {
+      await writeConfig(cfg);
+      clearBtn.style.display = '';
+      status(cfg.buy_with_coins === 'on'
+        ? 'Saved: the reader can now buy volumes with your coins, after you confirm each one there.'
+        : 'Saved: the reader can no longer buy volumes.');
+    } catch (e) {
+      box.checked = !box.checked;
       status('Error: ' + e.message);
     }
   };

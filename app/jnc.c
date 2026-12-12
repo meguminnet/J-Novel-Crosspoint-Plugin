@@ -263,6 +263,7 @@ typedef struct {
   char email[128], password[128];
   char server[160], optimizer_key[96], use_server[4];
   char api_base[160], server_key[96];
+  char buy_with_coins[4];  // "on": volumes may be bought with coins (set on the web page)
 } Config;
 
 typedef struct {
@@ -285,9 +286,10 @@ static const char *body;  // into resp, after the status and headers
 static int bodyLen;
 
 // Screen state. The series list has two action rows above the series; a
-// series' volume list has none. `sel` counts the action rows first.
-enum { SERIES, VOLUMES };
-static int mode = SERIES, curSeries, seriesSkip, seriesSel;
+// series' volume list has one ("Buy") when buying is on; the list of volumes
+// to buy has none. `sel` counts the action rows first.
+enum { SERIES, VOLUMES, BUY };
+static int mode = SERIES, curSeries, seriesSkip, seriesSel, volSkip, volSel;
 static Row rows[MAX_ROWS];
 static int rowCount, skip, limit, total, sel;
 static char status[200];
@@ -302,6 +304,7 @@ static void set_status(const char *a, const char *b) {
 }
 
 static int viaServer(void) { return cfg.api_base[0] && !seq(cfg.api_base, JNC_BASE); }
+static int buyOn(void) { return seq(cfg.buy_with_coins, "on"); }
 
 // ---------------------------------------------------------------- files
 
@@ -321,7 +324,7 @@ static void load_config(void) {
     char *dst;
     int cap;
   } fields[] = {CFG_FIELD(email),     CFG_FIELD(password), CFG_FIELD(server),    CFG_FIELD(optimizer_key),
-                CFG_FIELD(use_server), CFG_FIELD(api_base), CFG_FIELD(server_key)};
+                CFG_FIELD(use_server), CFG_FIELD(api_base), CFG_FIELD(server_key), CFG_FIELD(buy_with_coins)};
   char path[128];
   app_path(path, sizeof path, "config.json");
   int n = dsn_fs_read(path, slen(path), resp, RESP_CAP);
@@ -343,11 +346,13 @@ static int save_config(void) {
   char path[128];
   Sb s;
   sb_init(&s, (char *)resp, RESP_CAP);
-  const char *keys[] = {"email", "password", "server", "optimizer_key", "use_server", "api_base", "server_key"};
+  const char *keys[] = {"email",      "password", "server",     "optimizer_key",
+                        "use_server", "api_base", "server_key", "buy_with_coins"};
   const char *vals[] = {cfg.email,      cfg.password, cfg.server, cfg.optimizer_key,
-                        cfg.use_server[0] ? cfg.use_server : "off", cfg.api_base, cfg.server_key};
+                        cfg.use_server[0] ? cfg.use_server : "off", cfg.api_base, cfg.server_key,
+                        buyOn() ? "on" : "off"};
   sb_add(&s, "{");
-  for (int i = 0; i < 7; i++) {
+  for (int i = 0; i < 8; i++) {
     sb_add(&s, i ? ",\"" : "\"");
     sb_add(&s, keys[i]);
     sb_add(&s, "\":\"");
@@ -426,7 +431,7 @@ static void busy(const char *title, const char *line1, const char *line2) {
 
 static int rowHeight(void) { return bodyLh + smallLh + 16; }
 static int actionHeight(void) { return bodyLh + 16; }
-static int actions(void) { return mode == SERIES ? 2 : 0; }
+static int actions(void) { return mode == SERIES ? 2 : mode == VOLUMES && buyOn() ? 1 : 0; }
 
 // Cache state, read from library.idx (see the cache section).
 static int volCount, seriesCount, cacheLoaded;
@@ -435,6 +440,10 @@ static uint32_t builtAt;
 static void action_label(int i, char *out, int cap) {
   Sb s;
   sb_init(&s, out, cap);
+  if (mode == VOLUMES) {
+    sb_add(&s, "Buy a volume of this series with coins");
+    return;
+  }
   if (i == 0) {
     sb_add(&s, "Settings and account");
     return;
@@ -464,7 +473,7 @@ static void draw_list(void) {
     sb_add(&s, "/");
     sb_int(&s, (total + limit - 1) / limit);
   }
-  int y = header(mode == VOLUMES ? seriesName : "J-Novel Club", right[0] ? right : 0);
+  int y = header(mode == SERIES ? "J-Novel Club" : seriesName, right[0] ? right : 0);
   int n = actions();
   for (int i = 0; i < n; i++) {
     int h = actionHeight();
@@ -477,7 +486,9 @@ static void draw_list(void) {
   if (n) dsn_line(gutter, y, W - gutter, y, 1, DSN_LIGHT_GRAY);
   int rh = rowHeight();
   if (!rowCount && cacheLoaded)
-    text(gutter, y + 16, W - 2 * gutter, bodyLh, "No volumes in your library yet.", DSN_FONT_BODY, DSN_ALIGN_LEFT, 2, 0);
+    text(gutter, y + 16, W - 2 * gutter, bodyLh,
+         mode == BUY ? "You own every volume of this series." : "No volumes in your library yet.", DSN_FONT_BODY,
+         DSN_ALIGN_LEFT, 2, 0);
   for (int i = 0; i < rowCount; i++, y += rh) {
     const Row *r = &rows[i];
     itemTop[n + i] = y;
@@ -494,7 +505,12 @@ static void draw_list(void) {
     text(gutter, H - hintH - smallLh - 8, W - 2 * gutter, smallLh, "Down: next page", DSN_FONT_SMALL,
          DSN_ALIGN_RIGHT, 1, 0);
   const Row *cur = sel >= n && sel < n + rowCount ? &rows[sel - n] : 0;
-  hints(mode == SERIES ? "Exit" : "Series", !cur ? "Open" : mode == SERIES ? "Volumes" : cur->onReader ? "Read" : "Download");
+  const char *confirm = !cur              ? (mode == VOLUMES ? "Buy" : "Open")
+                        : mode == SERIES    ? "Volumes"
+                        : mode == BUY       ? "Price"
+                        : cur->onReader     ? "Read"
+                                            : "Download";
+  hints(mode == SERIES ? "Exit" : mode == BUY ? "Volumes" : "Series", confirm);
   dsn_refresh();
 }
 
@@ -971,6 +987,8 @@ static int build_cache(void) {
   return 1;
 }
 
+static void load_buy_rows(void);
+
 // Fills rows[] for the current screen from the cache.
 static void load_rows(void) {
   Rec r;
@@ -993,6 +1011,10 @@ static void load_rows(void) {
       row->id[0] = row->status[0] = 0;
       row->onReader = 0;
     }
+    return;
+  }
+  if (mode == BUY) {
+    load_buy_rows();
     return;
   }
   int first, n;
@@ -1142,6 +1164,344 @@ static void open_row(const Row *row) {
   set_status("Could not find this book on the card.", 0);
 }
 
+// ---------------------------------------------------------------- buying
+// Only with buy_with_coins on (web page). A series' volumes come from J-Novel
+// Club's series answer, which is far larger than resp: it is saved to the card
+// and read back in windows. Buying spends coins the account already has; the
+// app never buys coins.
+
+typedef struct {
+  char id[32];
+  char title[128];
+  char slug[64];  // asked for the price, as jnc-downloader does; id when absent
+  char out[12];   // release date, YYYY-MM-DD
+  uint8_t preorder;
+} BuyItem;
+
+// The volumes to buy live in recbuf, which only build_cache uses otherwise.
+#define MAX_BUY ((int)(sizeof recbuf / sizeof(BuyItem)))
+#define MAX_OWNED 256
+static int buyCount;
+static uint32_t owned[MAX_OWNED];  // id hashes of the series' volumes already in the library
+static int ownedCount;
+
+static BuyItem *buy_at(int i) { return (BuyItem *)recbuf + i; }
+
+static uint32_t id_hash(const char *s) {
+  uint32_t h = 2166136261u;
+  for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+  return h;
+}
+
+static int jint(const char *s, int n, int i) {
+  int v = -1;
+  if (i < 0) return -1;
+  for (i = jws(s, n, i); i < n && s[i] >= '0' && s[i] <= '9'; i++) v = (v < 0 ? 0 : v * 10) + s[i] - '0';
+  return v;
+}
+
+// Today as YYYY-MM-DD, or "" when the clock is not set.
+static void today(char out[12]) {
+  uint32_t t = dsn_time();
+  out[0] = 0;
+  if (t < 1600000000u) return;
+  // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+  int z = (int)(t / 86400) + 719468, era = z / 146097, doe = z - era * 146097;
+  int yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  int mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
+  int y = yoe + era * 400 + (m <= 2);
+  Sb s;
+  sb_init(&s, out, 12);
+  sb_int(&s, y);
+  sb_add(&s, m < 10 ? "-0" : "-");
+  sb_int(&s, m);
+  sb_add(&s, d < 10 ? "-0" : "-");
+  sb_int(&s, d);
+}
+
+static void load_buy_rows(void) {
+  total = buyCount;
+  for (int i = skip; i < buyCount && rowCount < limit; i++) {
+    const BuyItem *b = buy_at(i);
+    Row *row = &rows[rowCount++];
+    scopy(row->id, sizeof row->id, b->id, slen(b->id));
+    scopy(row->title, sizeof row->title, b->title, slen(b->title));
+    Sb s;
+    sb_init(&s, row->sub, sizeof row->sub);
+    if (b->preorder && b->out[0]) sb_add(&s, "Out "), sb_add(&s, b->out);
+    scopy(row->status, sizeof row->status, b->preorder ? "PREORDER" : "", b->preorder ? 8 : 0);
+    row->onReader = 0;
+  }
+}
+
+// Adds the volume object at v (in s) to the buy list unless owned or listed.
+static void add_buy(const char *s, int n, int v, const char *now) {
+  char id[32], date[32];
+  if (buyCount >= MAX_BUY) return;
+  if (jstr(s, n, jkey(s, n, v, "id", 2), id, sizeof id) <= 0) return;
+  uint32_t h = id_hash(id);
+  for (int i = 0; i < ownedCount; i++)
+    if (owned[i] == h) return;
+  for (int i = 0; i < buyCount; i++)
+    if (seq(buy_at(i)->id, id)) return;
+  BuyItem *b = buy_at(buyCount);
+  for (unsigned i = 0; i < sizeof *b; i++) ((char *)b)[i] = 0;
+  if (jstr(s, n, jkey(s, n, v, "title", 5), b->title, sizeof b->title) <= 0) return;
+  scopy(b->id, sizeof b->id, id, slen(id));
+  if (jstr(s, n, jkey(s, n, v, "slug", 4), b->slug, sizeof b->slug) <= 0) scopy(b->slug, sizeof b->slug, id, slen(id));
+  if (jstr(s, n, jkey(s, n, v, "publishing", 10), date, sizeof date) >= 10) {
+    scopy(b->out, sizeof b->out, date, 10);
+    if (now[0]) {
+      int later = 0;
+      for (int i = 0; i < 10 && !later; i++) {
+        if (b->out[i] > now[i]) later = 1;
+        else if (b->out[i] < now[i]) break;
+      }
+      b->preorder = (uint8_t)later;
+    }
+  }
+  buyCount++;
+}
+
+static int find_token(const char *s, int n, int i, const char *tok, int tl) {
+  for (; i + tl <= n; i++) {
+    int j = 0;
+    while (j < tl && s[i + j] == tok[j]) j++;
+    if (j == tl) return i;
+  }
+  return -1;
+}
+
+// Reads every "volume" object of the saved series answer. A raw "volume":
+// cannot occur inside a JSON string, where its quotes would be escaped.
+static void scan_series_file(const char *path) {
+  static const char tok[] = "\"volume\":";
+  const int tl = (int)sizeof tok - 1;
+  char now[12];
+  today(now);
+  unsigned off = 0;
+  for (;;) {
+    int n = dsn_fs_read_at(path, slen(path), off, resp, RESP_CAP);
+    if (n <= 0) return;
+    const char *s = (const char *)resp;
+    int full = n == RESP_CAP, i = 0, resume = -1;
+    for (;;) {
+      int k = find_token(s, n, i, tok, tl);
+      if (k < 0) break;
+      int v = jws(s, n, k + tl);
+      if (v >= n) {
+        resume = k;
+        break;
+      }
+      int e = s[v] == '{' ? jskip(s, n, v) : -1;
+      if (e < 0) {
+        if (s[v] == '{' && full && k > 0) {  // cut by the window: read again from here
+          resume = k;
+          break;
+        }
+        i = k + tl;
+        continue;
+      }
+      add_buy(s, n, v, now);
+      i = e;
+    }
+    if (!full) return;
+    // Overlap so a token split by the window is still found; add_buy skips repeats.
+    off += resume > 0 ? (unsigned)resume : (unsigned)(n - tl);
+  }
+}
+
+// Fills the buy list for the current series. 1 on success.
+static int find_unowned(void) {
+  int first, n;
+  Rec r;
+  buyCount = ownedCount = 0;
+  if (!series_at(curSeries, &first, &n) || n < 1) return 0;
+  for (int i = 0; i < n && ownedCount < MAX_OWNED; i++) {
+    int rec = order_at(first + i);
+    if (rec >= 0 && read_rec(rec, &r)) owned[ownedCount++] = id_hash(r.id);
+  }
+  int rec = order_at(first);
+  if (rec < 0 || !read_rec(rec, &r)) return 0;
+
+  busy("Buying with coins", "Looking for the volumes of this series you don't own\xE2\x80\xA6", 0);
+  // The series of an owned volume.
+  char url[300], slug[128];
+  Sb s;
+  sb_init(&s, url, sizeof url);
+  sb_add(&s, JNC_BASE "/app/v2/me/library/volume/");
+  sb_add(&s, r.id);
+  sb_add(&s, "?include=serie&format=json");
+  int st = authed_get(url, 0);
+  if (st == -200) return 0;
+  if (st < 200 || st >= 300) {
+    net_error("Could not find the series", st);
+    return 0;
+  }
+  if (jstr(body, bodyLen, jpath(body, bodyLen, 0, "serie.slug"), slug, sizeof slug) <= 0 &&
+      jstr(body, bodyLen, jpath(body, bodyLen, 0, "serie.id"), slug, sizeof slug) <= 0) {
+    set_status("J-Novel Club did not say which series this is.", 0);
+    return 0;
+  }
+  // The series answer needs no sign-in, so it can go straight to the card.
+  sb_init(&s, url, sizeof url);
+  sb_add(&s, JNC_BASE "/app/v2/series/");
+  sb_add(&s, slug);
+  sb_add(&s, "/aggregate?format=json");
+  char path[128];
+  app_path(path, sizeof path, "series.json");
+  st = dsn_fetch_to_sd(url, slen(url), path, slen(path));
+  if (st <= 0) {
+    dsn_fs_delete(path, slen(path));
+    net_error("Could not read the series", st == 0 ? DSN_ERR_IO : st);
+    return 0;
+  }
+  scan_series_file(path);
+  dsn_fs_delete(path, slen(path));
+  return 1;
+}
+
+// POST with the bearer token; signs in again once when the token is refused
+// (J-Novel Club then did nothing, so sending again is safe).
+static int authed_post(const char *url) {
+  if (!token[0] && !login()) return -200;
+  int r = http("POST", url, 1, 0, 0);
+  if (r == 401 || r == 410) {
+    token[0] = 0;
+    if (!login()) return -200;
+    r = http("POST", url, 1, 0, 0);
+  }
+  return r;
+}
+
+static void remove_buy(int i) {
+  for (; i + 1 < buyCount; i++) *buy_at(i) = *buy_at(i + 1);
+  buyCount--;
+}
+
+static void purchase(int idx) {
+  BuyItem b = *buy_at(idx);
+  char url[200];
+  Sb s;
+  sb_init(&s, url, sizeof url);
+  sb_add(&s, JNC_BASE "/app/v2/me/coins/redeem/");
+  sb_add(&s, b.id);
+  sb_add(&s, "?format=json");
+  busy("Buying", b.title, "Waiting for J-Novel Club. Don't turn the reader off.");
+  int r = authed_post(url);
+  if (r == -200) return;
+  if (r >= 200 && r < 300) {
+    remove_buy(idx);
+    if (b.preorder) {
+      set_status("Preordered. Download it from this series once it is out (Refresh library first).", 0);
+      return;
+    }
+    Row row;
+    for (unsigned i = 0; i < sizeof row; i++) ((char *)&row)[i] = 0;
+    scopy(row.id, sizeof row.id, b.id, slen(b.id));
+    scopy(row.title, sizeof row.title, b.title, slen(b.title));
+    download(&row);
+    char done[sizeof status];
+    scopy(done, sizeof done, status, slen(status));
+    set_status("Bought. ", done);
+    return;
+  }
+  if (r == 402) set_status("Not enough coins. Coins can be bought on j-novel.club.", 0);
+  else if (r == 409) set_status("You already own this volume. Refresh the library to see it.", 0);
+  else if (r == 501) set_status("J-Novel Club does not sell this volume for coins right now.", 0);
+  else if (r == 404) set_status("J-Novel Club could not find this volume.", 0);
+  else if (r < 0) set_status("No answer from J-Novel Club, so it may or may not be bought. Refresh the library before trying again.", 0);
+  else net_error("J-Novel Club refused the purchase", r);
+}
+
+// Price, balance and an explicit choice. "Don't buy" is selected first, so a
+// stray Confirm buys nothing; a tap on "Buy" only selects it.
+static void confirm_buy(int idx) {
+  const BuyItem *b = buy_at(idx);
+  char url[200];
+  Sb s;
+  busy("Buying with coins", b->title, "Checking the price and your coins\xE2\x80\xA6");
+  sb_init(&s, url, sizeof url);
+  sb_add(&s, JNC_BASE "/app/v2/volumes/");
+  sb_add(&s, b->slug);
+  sb_add(&s, "/price?format=json");
+  int r = http("GET", url, 0, 0, 0);
+  int price = r >= 200 && r < 300 ? jint(body, bodyLen, jkey(body, bodyLen, 0, "coins", 5)) : -1;
+  if (price < 0) {
+    if ((r >= 200 && r < 300) || r == 404) set_status("J-Novel Club gave no price for this volume.", 0);
+    else net_error("Could not get the price", r);
+    return;
+  }
+  r = authed_get(JNC_BASE "/app/v2/me?format=json", 0);
+  if (r == -200) return;
+  int coins = r >= 200 && r < 300 ? jint(body, bodyLen, jkey(body, bodyLen, 0, "coins", 5)) : -1;
+  if (coins < 0) {
+    net_error("Could not read your coins", r >= 200 && r < 300 ? DSN_ERR_IO : r);
+    return;
+  }
+
+  int enough = coins >= price, item = 0, items = enough ? 2 : 1;
+  char buyLabel[48], line[120];
+  sb_init(&s, buyLabel, sizeof buyLabel);
+  sb_add(&s, "Buy for ");
+  sb_int(&s, price);
+  sb_add(&s, " coins");
+  status[0] = 0;
+  for (;;) {
+    int y = header("Buy with coins", 0) + 8;
+    text(gutter, y, W - 2 * gutter, bodyLh, b->title, DSN_FONT_BODY, DSN_ALIGN_LEFT, 3, DSN_TEXT_BOLD);
+    y += 3 * bodyLh + 8;
+    sb_init(&s, line, sizeof line);
+    sb_add(&s, "Price: ");
+    sb_int(&s, price);
+    sb_add(&s, " coins. You have ");
+    sb_int(&s, coins);
+    if (enough) sb_add(&s, ", "), sb_int(&s, coins - price), sb_add(&s, " after buying.");
+    else sb_add(&s, ": not enough. Coins can be bought on j-novel.club.");
+    text(gutter, y, W - 2 * gutter, bodyLh, line, DSN_FONT_BODY, DSN_ALIGN_LEFT, 3, 0);
+    y += 3 * bodyLh + 4;
+    if (b->preorder) {
+      sb_init(&s, line, sizeof line);
+      sb_add(&s, "Not out yet");
+      if (b->out[0]) sb_add(&s, " (out "), sb_add(&s, b->out), sb_add(&s, ")");
+      sb_add(&s, ": this is a preorder.");
+      text(gutter, y, W - 2 * gutter, smallLh, line, DSN_FONT_SMALL, DSN_ALIGN_LEFT, 2, 0);
+      y += 2 * smallLh + 4;
+    }
+    text(gutter, y, W - 2 * gutter, smallLh, "Spent coins can't be given back from the reader.", DSN_FONT_SMALL,
+         DSN_ALIGN_LEFT, 2, 0);
+    y += 2 * smallLh + 12;
+    int top = y, h = actionHeight();
+    for (int i = 0; i < items; i++, y += h) {
+      if (i == item) dsn_fill_round(gutter - 12, y + 2, W - 2 * gutter + 24, h - 4, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
+      text(gutter, y + 8, W - 2 * gutter, bodyLh, i == 0 ? (enough ? "Don't buy" : "Back") : buyLabel, DSN_FONT_BODY,
+           DSN_ALIGN_LEFT, 1, i == 1 ? DSN_TEXT_BOLD : 0);
+    }
+    hints("Back", "Select");
+    dsn_refresh();
+
+    int e = dsn_wait_event(), t = DSN_EV_TYPE(e);
+    if (t == DSN_EV_TAP) {
+      int y0 = DSN_EV_Y(e);
+      if (y0 < top || y0 >= top + items * h) continue;
+      int hit = (y0 - top) / h;
+      if (hit == 1 && item != 1) {
+        item = 1;
+        continue;
+      }
+      item = hit;
+      t = DSN_EV_CONFIRM;
+    }
+    if (t == DSN_EV_BACK) return;
+    if (t == DSN_EV_PREV && item > 0) item--;
+    else if (t == DSN_EV_NEXT && item < items - 1) item++;
+    else if (t == DSN_EV_CONFIRM) {
+      if (item == 1) purchase(idx);
+      return;
+    }
+  }
+}
+
 // ---------------------------------------------------------------- settings
 
 static int ask(const char *prompt, char *out, int cap) {
@@ -1165,7 +1525,7 @@ static int settings(void) {
   int item = 0;
   status[0] = 0;
   for (;;) {
-    const char *items[3];
+    const char *items[4];
     char signedIn[200], opt[80];
     Sb s;
     sb_init(&s, signedIn, sizeof signedIn);
@@ -1176,15 +1536,17 @@ static int settings(void) {
     sb_add(&s, !cfg.server[0] ? "not set up (web page)" : viaServer() ? "on" : "off");
     items[0] = signedIn;
     items[1] = opt;
-    items[2] = "Back to the library";
+    items[2] = buyOn() ? "Buying with coins: on" : "Buying with coins: off (web page)";
+    items[3] = "Back to the library";
     int y = header("Settings and account", 0) + 8, h = actionHeight();
-    for (int i = 0; i < 3; i++, y += h) {
+    for (int i = 0; i < 4; i++, y += h) {
       if (i == item) dsn_fill_round(gutter - 12, y + 2, W - 2 * gutter + 24, h - 4, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
       text(gutter, y + 8, W - 2 * gutter, bodyLh, items[i], DSN_FONT_BODY, DSN_ALIGN_LEFT, 1, 0);
     }
     text(gutter, y + 16, W - 2 * gutter, smallLh,
-         "The optimizer server URL and password are set on the reader's web page, Settings.", DSN_FONT_SMALL,
-         DSN_ALIGN_LEFT, 3, 0);
+         "The optimizer server URL and password, and buying with coins, are set on the reader's web page, "
+         "Settings.",
+         DSN_FONT_SMALL, DSN_ALIGN_LEFT, 3, 0);
     hints("Back", "Select");
     dsn_refresh();
 
@@ -1192,15 +1554,26 @@ static int settings(void) {
     if (t == DSN_EV_TAP) {
       int top = header("Settings and account", 0) + 8;  // same layout as drawn
       int y0 = DSN_EV_Y(e);
-      if (y0 < top || y0 >= top + 3 * h) continue;
+      if (y0 < top || y0 >= top + 4 * h) continue;
       item = (y0 - top) / h;
       t = DSN_EV_CONFIRM;
     }
     if (t == DSN_EV_BACK) return 0;
     if (t == DSN_EV_PREV && item > 0) item--;
-    else if (t == DSN_EV_NEXT && item < 2) item++;
+    else if (t == DSN_EV_NEXT && item < 3) item++;
     else if (t == DSN_EV_CONFIRM) {
-      if (item == 2) return 0;
+      if (item == 3) return 0;
+      if (item == 2) {
+        // Only turned off here; turning it on takes the web page.
+        if (!buyOn()) {
+          set_status("Turn buying with coins on from the reader's web page, Settings.", 0);
+        } else {
+          scopy(cfg.buy_with_coins, sizeof cfg.buy_with_coins, "off", 3);
+          if (save_config() < 0) set_status("Could not save config.json.", 0);
+          else set_status("Buying with coins is off.", 0);
+        }
+        continue;
+      }
       if (item == 0) {
         char email[128], password[128];
         if (!ask("J-Novel Club email", email, sizeof email)) continue;
@@ -1306,7 +1679,8 @@ int main(void) {
     if (t == DSN_EV_BACK) {
       if (mode == SERIES) return 0;
       status[0] = 0;
-      show(SERIES, seriesSkip, seriesSel);
+      if (mode == BUY) show(VOLUMES, volSkip, volSel);
+      else show(SERIES, seriesSkip, seriesSel);
     } else if (t == DSN_EV_PREV || t == DSN_EV_SWIPE_DOWN) {
       if (t == DSN_EV_PREV && sel > 0) sel--;
       else if (skip > 0) status[0] = 0, show(mode, skip > limit ? skip - limit : 0, n + limit - 1);
@@ -1323,10 +1697,29 @@ int main(void) {
         seriesSkip = skip, seriesSel = sel, curSeries = skip + sel - n;
         status[0] = 0;
         show(VOLUMES, 0, 0);
-      } else if (mode == VOLUMES && sel < rowCount) {
-        Row *row = &rows[sel];
+      } else if (mode == VOLUMES && sel < n) {
+        volSkip = skip, volSel = sel;
+        status[0] = 0;
+        if (find_unowned()) {
+          show(BUY, 0, 0);
+          Sb s;
+          sb_init(&s, status, sizeof status);
+          if (buyCount) {
+            sb_int(&s, buyCount);
+            sb_add(&s, buyCount == 1 ? " volume" : " volumes");
+            sb_add(&s, " you don't own. Confirm shows the price; nothing is bought without a second Confirm.");
+          }
+        } else {
+          show(VOLUMES, skip, sel);
+        }
+      } else if (mode == VOLUMES && sel < n + rowCount) {
+        Row *row = &rows[sel - n];
         if (row->onReader) open_row(row);
         else download(row);
+      } else if (mode == BUY && sel < rowCount) {
+        int idx = skip + sel;
+        confirm_buy(idx);
+        show(BUY, skip, sel);
       }
     }
   }

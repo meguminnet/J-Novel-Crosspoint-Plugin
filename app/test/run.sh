@@ -153,4 +153,62 @@ SETUP='rm -r "$WORK/fs/J-Novel Club"' run "no J-Novel Club folder" "cc"
 expect "the top of the card"
 expect_file "Ascendance of a Bookworm - Part 1 Volume 1.epub"
 
+# Buying with coins. The series list opens on Part 1; in its volume list the
+# Buy row comes first when buying is on.
+B1="J-Novel Club/Ascendance of a Bookworm - Part 1 Volume 2.epub"
+run "buying off: no Buy row" "c"
+grep -q "Buy a volume" "$WORK/out" && { echo "FAIL [$CASE] Buy row shown while buying is off"; fails=$((fails + 1)); }
+
+BUY=1 run "buy list: volumes not in the library" "cc"
+expect "Buy a volume of this series with coins"
+expect "3 volumes you don't own."
+expect "Ascendance of a Bookworm: Part 1 Volume 2"
+expect "Ascendance of a Bookworm: Part 1 Volume 6"
+expect "Ascendance of a Bookworm: Part 1 Volume 7"
+expect "Out 2099-01-01"
+grep -q "Fake" "$WORK/out" && { echo "FAIL [$CASE] volume text inside a description was listed"; fails=$((fails + 1)); }
+expect_no_file "app/series.json"
+
+BUY=1 run "price and balance; Confirm alone buys nothing" "cccc"
+expect "Price: 799 coins. You have 1000, 201 after buying."
+expect "Don't buy"
+expect "Buy for 799 coins"
+expect_no_file "$B1"
+
+BUY=1 run "buy and download" "cccnc"
+expect "Bought. Saved to /J-Novel Club."
+expect_file "$B1"
+
+BUY=1 JNC_COINS=100 run "not enough coins" "cccnc"
+expect "not enough. Coins can be bought on j-novel.club."
+grep -q "Buy for 799 coins" "$WORK/out" && { echo "FAIL [$CASE] Buy offered without enough coins"; fails=$((fails + 1)); }
+expect_no_file "$B1"
+
+R="$WORK/net/labs.j-novel.club/app/v2/me/coins/redeem/p1v2?format=json"
+BUY=1 SETUP='echo 402 > "$R.status"' run "J-Novel Club says not enough coins" "cccnc"
+expect "Not enough coins. Coins can be bought on j-novel.club."
+expect_no_file "$B1"
+
+BUY=1 SETUP='echo 409 > "$R.status"' run "already owned" "cccnc"
+expect "You already own this volume."
+
+BUY=1 SETUP='rm "$R" "$R.status"' run "no answer to the purchase" "cccnc"
+expect "may or may not be bought"
+expect_no_file "$B1"
+
+BUY=1 run "preorder" "ccnncnc"
+expect "Not out yet (out 2099-01-01): this is a preorder."
+expect "Preordered."
+
+BUY=1 run "buying turned off on the reader" "ppcnncb"
+expect "Buying with coins is off."
+grep -q '"buy_with_coins":"off"' "$WORK/fs/app/config.json" || { echo "FAIL [$CASE] not saved off"; fails=$((fails + 1)); }
+
+run "buying cannot be turned on on the reader" "ppcnncb"
+expect "Turn buying with coins on from the reader's web page"
+grep -q '"buy_with_coins":"on"' "$WORK/fs/app/config.json" && { echo "FAIL [$CASE] turned on from the reader"; fails=$((fails + 1)); }
+
+BUY=1 SETUP='rm "$WORK/fs/app/config.json"' run "sign-in on the reader keeps buying off" "cceve@example.com\nsecret\nb"
+grep -q '"buy_with_coins":"off"' "$WORK/fs/app/config.json" || { echo "FAIL [$CASE] buy_with_coins missing"; fails=$((fails + 1)); }
+
 if [ "$fails" -eq 0 ]; then echo "all app tests passed"; else echo "$fails failure(s)"; exit 1; fi

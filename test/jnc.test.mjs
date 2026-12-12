@@ -7,7 +7,7 @@ import { MockDevice, MockJnc, OPTIMIZER, OPTIMIZER_KEY, defaultVolumes } from '.
 
 const root = new URL('../', import.meta.url);
 const PLUGIN_DIR = '/plugins/jnc';
-const IDS = ['jn-status', 'jn-email', 'jn-pass', 'jn-server', 'jn-key', 'jn-use', 'jn-save', 'jn-test',
+const IDS = ['jn-status', 'jn-email', 'jn-pass', 'jn-server', 'jn-key', 'jn-use', 'jn-buy', 'jn-save', 'jn-test',
   'jn-clear', 'jn-lib-status', 'jn-lib-load', 'jn-lib-tools', 'jn-lib-search', 'jn-lib-sort',
   'jn-lib-missing', 'jn-lib-hidden', 'jn-lib-send', 'jn-lib-unselect', 'jn-lib-list'];
 
@@ -22,7 +22,7 @@ function fakeElement(id) {
 }
 
 // Boots plugin.js against the mock reader. Returns handles to drive the page.
-async function boot({ jnc = new MockJnc(), sd = {} } = {}) {
+async function boot({ jnc = new MockJnc(), sd = {}, confirm } = {}) {
   const device = new MockDevice(jnc);
   for (const [k, v] of Object.entries(sd)) device.sd.set(k, typeof v === 'string' ? v : JSON.stringify(v));
   const elements = Object.fromEntries(IDS.map((id) => [id, fakeElement(id)]));
@@ -35,6 +35,7 @@ async function boot({ jnc = new MockJnc(), sd = {} } = {}) {
     document, URL, URLSearchParams, TextEncoder, TextDecoder, btoa, atob,
     encodeURIComponent, decodeURIComponent,
     fetch: (p, o) => device.fetch(p, o),
+    ...(confirm ? { confirm } : {}),
   });
   vm.runInContext(await readFile(new URL('plugin.js', root), 'utf8'), context, { filename: 'plugin.js' });
   assert.equal(typeof render, 'function');
@@ -118,6 +119,37 @@ test('the optimizer switch starts off, even after a server URL is typed', async 
   assert.equal(cfg.server, OPTIMIZER, 'the URL is still saved for when it is ticked');
   await page.click('jn-clear');
   assert.equal(page.el['jn-use'].checked, false, 'Clear resets the switch to off');
+});
+
+test('buying with coins starts off and survives Save', async () => {
+  const page = await configured();
+  assert.equal(page.savedConfig().buy_with_coins, 'off');
+  page.el['jn-buy'].checked = true;
+  await page.el['jn-buy'].onchange();
+  assert.equal(page.savedConfig().buy_with_coins, 'on');
+  assert.match(page.status(), /can now buy volumes/);
+  await page.click('jn-save');
+  assert.equal(page.savedConfig().buy_with_coins, 'on', 'Save keeps the switch');
+  page.el['jn-buy'].checked = false;
+  await page.el['jn-buy'].onchange();
+  assert.equal(page.savedConfig().buy_with_coins, 'off');
+});
+
+test('turning buying on asks first; saying no leaves it off', async () => {
+  const asked = [];
+  const page = await configured({ confirm: (q) => { asked.push(q); return false; } });
+  page.el['jn-buy'].checked = true;
+  await page.el['jn-buy'].onchange();
+  assert.equal(asked.length, 1);
+  assert.equal(page.el['jn-buy'].checked, false);
+  assert.equal(page.savedConfig().buy_with_coins, 'off');
+});
+
+test('settings without buy_with_coins load with buying off', async () => {
+  const page = await boot({ sd: { [PLUGIN_DIR + '/config.json']: {
+    email: 'a@b.c', password: 'p', server: '', optimizer_key: '', use_server: 'off',
+    api_base: 'https://labs.j-novel.club', server_key: '' } } });
+  assert.equal(page.el['jn-buy'].checked, false);
 });
 
 test('saving rejects bad input', async () => {
