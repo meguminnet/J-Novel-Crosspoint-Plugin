@@ -75,6 +75,9 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
   `manifest.json`, `plugin.js`) to a GitHub release with generated notes.
 - To release: bump `manifest.json` `version`, rebuild and commit `app.bin`,
   merge to `main`, then `git tag v<version> && git push origin v<version>`.
+  Or on GitHub: Releases → Draft a new release → tag `v<version>` ("Create
+  new tag on publish", target `main`) → Publish; the workflow adds the zip to
+  that release.
 
 ## Working agreement
 
