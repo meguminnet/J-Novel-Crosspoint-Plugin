@@ -21,7 +21,7 @@ the device web page. Firmware without dessen apps can't run it.
   keeps it on the SD card, and lists it by series from A to Z, with each
   series' volumes in order. Later starts show it at once.
 - **New purchases found on their own.** Each start checks for new purchases
-  and updates the list; **Refresh library** does it by hand.
+  and offers to update the list; **Refresh library** does it by hand.
 - **Always the EPUB.** The app picks the EPUB download (never a PDF) and
   checks that the file really is an EPUB before keeping it.
 - **Books on the card are marked.** Volumes already in `/J-Novel Club/` show
@@ -86,10 +86,13 @@ and password can only be set from the browser.
    Up on the first row (or swipe down) for the previous one. On a touch reader
    without buttons, every screen has a back arrow at the top left, and long
    lists have **Previous page** and **Next page** buttons at the bottom.
-5. Each time the app starts it checks J-Novel Club for new purchases and, if
-   there are any, reads the library again. **Refresh library** (it shows when
-   the list was last read) does the same by hand, for example to update
-   preorders that have since been released.
+5. Each time the app starts it checks J-Novel Club for new purchases (the
+   message shows at the bottom of the screen). If there are any, it asks
+   whether to read the library again now (**Update now**) or **Later**, since
+   a large library takes a while. After **Later**, **Refresh library** says
+   "New purchases to add", and the next start asks again. **Refresh library**
+   (it shows when the list was last read) also reads the library by hand,
+   for example to update preorders that have since been released.
 6. Press Confirm on a volume to download it to `/J-Novel Club/`. The app picks
    the EPUB (never a PDF) and checks that the file really is an EPUB before
    keeping it. Volumes already on the card are marked **On reader**; Confirm

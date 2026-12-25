@@ -446,6 +446,7 @@ static int actions(void) { return mode == SERIES ? 2 : mode == VOLUMES && buyOn(
 
 // Cache state, read from library.idx (see the cache section).
 static int volCount, seriesCount, cacheLoaded;
+static int libraryStale;  // new purchases found at start, not read yet
 static uint32_t builtAt;
 
 // An action button's label and its smaller second line ("" for none).
@@ -464,7 +465,9 @@ static void action_label(int i, const char **label, char *sub, int cap) {
   }
   *label = cacheLoaded ? "Refresh library" : "Read your library";
   uint32_t now = dsn_time();
-  if (cacheLoaded && builtAt && now >= builtAt) {
+  if (libraryStale) {
+    sb_add(&s, "New purchases to add");
+  } else if (cacheLoaded && builtAt && now >= builtAt) {
     uint32_t days = (now - builtAt) / 86400;
     sb_add(&s, "Updated ");
     if (days == 0) sb_add(&s, "today");
@@ -485,6 +488,10 @@ static int itemTop[MAX_ROWS + 3];  // y of each item as last drawn, for taps
 
 static int pagerHeight(void) { return navBar ? (actionHeight() + 8 < minTouch ? minTouch : actionHeight() + 8) : 0; }
 static int pagerTop;  // y of the page buttons as last drawn, 0 when none
+
+// Two small lines for the status, above the page buttons or the
+// "Down: next page" line.
+static int list_status_top(void) { return H - hintH - smallLh - 16 - pagerHeight() - 2 * smallLh - 4; }
 
 // Previous / Next buttons along the bottom; one greyed out at either end.
 static void draw_pager(void) {
@@ -514,7 +521,12 @@ static void draw_list(void) {
     sb_add(&s, "/");
     sb_int(&s, (total + limit - 1) / limit);
   }
+  // The status goes at the bottom here, so the list never moves when it changes.
+  char saved = status[0];
+  status[0] = 0;
   int y = header(mode == SERIES ? "J-Novel Club" : seriesName, right[0] ? right : 0);
+  status[0] = saved;
+  if (status[0]) text(gutter, list_status_top(), W - 2 * gutter, smallLh, status, DSN_FONT_SMALL, DSN_ALIGN_LEFT, 2, 0);
   int n = actions();
   if (n) {
     // Outlined buttons in one row, so they don't read as library entries.
@@ -567,8 +579,8 @@ static void draw_list(void) {
 
 // Rows that fit one screen below the action rows, at most MAX_ROWS.
 static int rows_per_screen(void) {
-  int top = 16 + titleLh + 6 + 8 + 2 * smallLh + 4 + 4 + actionRowHeight() + ACTION_GAP;  // header with a status line
-  int n = (H - hintH - smallLh - 16 - pagerHeight() - top) / rowHeight();
+  int top = 16 + titleLh + 6 + 8 + 4 + actionRowHeight() + ACTION_GAP;
+  int n = (list_status_top() - 4 - top) / rowHeight();
   return n < 1 ? 1 : n > MAX_ROWS ? MAX_ROWS : n;
 }
 
@@ -1229,6 +1241,48 @@ static void open_row(const Row *row) {
   set_status("Could not find this book on the card.", 0);
 }
 
+// ---------------------------------------------------------------- choices
+// One or two large buttons near the bottom of a screen, side by side when they
+// fit, else stacked. `strong` (1) is drawn with a heavier outline and bold.
+
+typedef struct {
+  int items, x[2], y[2], w, h;
+  int below;  // y under the buttons, for a line of help
+} Choice;
+
+static void choice_layout(Choice *c, int items, int minY) {
+  int gap = 16, stack = items == 2 && W < 600;
+  c->items = items;
+  c->h = actionHeight() + 16;
+  if (c->h < minTouch) c->h = minTouch;
+  c->w = items == 2 && !stack ? (W - 2 * gutter - gap) / 2 : W - 2 * gutter;
+  int by = H - hintH - 16 - smallLh - 12 - (stack ? 2 * c->h + gap : c->h);
+  if (by < minY) by = minY;
+  for (int i = 0; i < items; i++) {
+    c->x[i] = stack ? gutter : gutter + i * (c->w + gap);
+    c->y[i] = stack ? by + i * (c->h + gap) : by;
+  }
+  c->below = c->y[items - 1] + c->h + 12;
+}
+
+// `on`: the selected button (black, white text), or -1 for none.
+static void choice_draw(const Choice *c, const char *const *labels, int on, int strong) {
+  for (int i = 0; i < c->items; i++) {
+    int sel = i == on, inv = sel ? DSN_TEXT_INVERTED : 0;
+    if (sel) dsn_fill_round(c->x[i], c->y[i], c->w, c->h, DSN_BLACK, 14, DSN_CORNERS_ALL);
+    else dsn_stroke(c->x[i], c->y[i], c->w, c->h, DSN_BLACK, i == strong ? 3 : 1, 14, DSN_CORNERS_ALL);
+    text(c->x[i] + 8, c->y[i] + (c->h - bodyLh) / 2, c->w - 16, bodyLh, labels[i], DSN_FONT_BODY, DSN_ALIGN_CENTER, 1,
+         (i == strong ? DSN_TEXT_BOLD : 0) | inv);
+  }
+}
+
+// The button under a tap (with a small margin), or -1.
+static int choice_hit(const Choice *c, int x, int y) {
+  for (int i = 0; i < c->items; i++)
+    if (x >= c->x[i] - 8 && x < c->x[i] + c->w + 8 && y >= c->y[i] - 8 && y < c->y[i] + c->h + 8) return i;
+  return -1;
+}
+
 // ---------------------------------------------------------------- buying
 // Only with buy_with_coins on (web page). A series' volumes come from J-Novel
 // Club's series answer, which is far larger than resp: it is saved to the card
@@ -1536,42 +1590,24 @@ static void confirm_buy(int idx) {
     text(gutter, y, W - 2 * gutter, smallLh, "Spent coins can't be given back from the reader.", DSN_FONT_SMALL,
          DSN_ALIGN_LEFT, 2, 0);
     y += 2 * smallLh + 12;
-    // Two large buttons near the bottom, side by side when they fit, else
-    // stacked ("Back" alone without enough coins); then how to buy.
-    int bh = actionHeight() + 16;
-    if (bh < minTouch) bh = minTouch;
-    int stack = items == 2 && W < 600, gap = 16;
-    int bw = items == 2 && !stack ? (W - 2 * gutter - gap) / 2 : W - 2 * gutter;
-    int by = H - hintH - 16 - smallLh - 12 - (stack ? 2 * bh + gap : bh);
-    if (by < y) by = y;
-    for (int i = 0; i < items; i++) {
-      int bx = stack ? gutter : gutter + i * (bw + gap), byi = stack ? by + i * (bh + gap) : by;
-      // Selected: black with white text. On a touch-only reader nothing is
-      // selected until Buy is tapped once.
-      int on = i == item && (!hasTouch || item == 1 || hintH > 0);
-      if (on) dsn_fill_round(bx, byi, bw, bh, DSN_BLACK, 14, DSN_CORNERS_ALL);
-      else dsn_stroke(bx, byi, bw, bh, DSN_BLACK, i == 1 ? 3 : 1, 14, DSN_CORNERS_ALL);
-      text(bx + 8, byi + (bh - bodyLh) / 2, bw - 16, bodyLh, i == 0 ? (enough ? "Don't buy" : "Back") : buyLabel,
-           DSN_FONT_BODY, DSN_ALIGN_CENTER, 1, (i == 1 ? DSN_TEXT_BOLD : 0) | (on ? DSN_TEXT_INVERTED : 0));
-    }
-    if (stack) by += bh + gap;  // the line below goes under the second button
+    // "Back" alone without enough coins. On a touch-only reader nothing is
+    // selected until Buy is tapped once.
+    Choice c;
+    const char *labels[2] = {enough ? "Don't buy" : "Back", buyLabel};
+    choice_layout(&c, items, y);
+    choice_draw(&c, labels, !hasTouch || item == 1 || hintH > 0 ? item : -1, 1);
     if (enough) {
       const char *how = !hasTouch     ? "Press Down, then Confirm, to buy."
                         : item == 1   ? "Tap Buy again, or hold it, to spend the coins."
                                       : "Tap Buy twice, or hold it, to buy.";
-      text(gutter, by + bh + 12, W - 2 * gutter, smallLh, how, DSN_FONT_SMALL, DSN_ALIGN_CENTER, 1, 0);
+      text(gutter, c.below, W - 2 * gutter, smallLh, how, DSN_FONT_SMALL, DSN_ALIGN_CENTER, 1, 0);
     }
     hints("Back", "Select");
     dsn_refresh();
 
     int e = dsn_wait_event(), t = DSN_EV_TYPE(e);
     if (t == DSN_EV_TAP || t == DSN_EV_LONG_PRESS) {
-      int x0 = DSN_EV_X(e), y0 = DSN_EV_Y(e), hit = -1;
-      int top = stack ? by - bh - gap : by;  // by was moved under the second button
-      for (int i = 0; i < items; i++) {
-        int bx = stack ? gutter : gutter + i * (bw + gap), byi = stack ? top + i * (bh + gap) : top;
-        if (x0 >= bx - 8 && x0 < bx + bw + 8 && y0 >= byi - 8 && y0 < byi + bh + 8) hit = i;
-      }
+      int hit = choice_hit(&c, DSN_EV_X(e), DSN_EV_Y(e));
       if (hit < 0) continue;
       // A tap on Buy only selects it; a second tap, or holding it, buys.
       if (hit == 1 && t == DSN_EV_TAP && item != 1) {
@@ -1716,8 +1752,40 @@ static int library_grew(void) {
   return jidx(body, bodyLen, jkey(body, bodyLen, 0, "books", 5), 0) >= 0;
 }
 
+// New purchases were found at start: read the library now or later.
+static int ask_update(void) {
+  int item = 1;
+  char line[220];
+  Sb s;
+  sb_init(&s, line, sizeof line);
+  sb_add(&s, "You bought volumes since the library was last read. Reading it again takes a while for ");
+  sb_int(&s, volCount);
+  sb_add(&s, " volumes, and the screen doesn't respond until it ends.");
+  const char *labels[2] = {"Later", "Update now"};
+  for (;;) {
+    int y = header("New purchases", 0) + 8;
+    text(gutter, y, W - 2 * gutter, bodyLh, line, DSN_FONT_BODY, DSN_ALIGN_LEFT, 5, 0);
+    Choice c;
+    choice_layout(&c, 2, y + 5 * bodyLh + 12);
+    choice_draw(&c, labels, navBar ? -1 : item, 1);
+    hints("Later", "Select");
+    dsn_refresh();
+    int e = dsn_wait_event(), t = DSN_EV_TYPE(e);
+    if (t == DSN_EV_TAP || t == DSN_EV_LONG_PRESS) {
+      int hit = choice_hit(&c, DSN_EV_X(e), DSN_EV_Y(e));
+      if (hit < 0) continue;
+      return hit;
+    }
+    if (t == DSN_EV_BACK) return 0;
+    if ((t == DSN_EV_PREV || t == DSN_EV_SWIPE_RIGHT) && item > 0) item--;
+    else if ((t == DSN_EV_NEXT || t == DSN_EV_SWIPE_LEFT) && item < 1) item++;
+    else if (t == DSN_EV_CONFIRM) return item;
+  }
+}
+
 static void refresh_library(void) {
   status[0] = 0;
+  libraryStale = 0;
   if (build_cache()) show(SERIES, 0, 2);
   else show(mode, skip, sel);
 }
@@ -1745,7 +1813,14 @@ int main(void) {
     set_status("Checking for new purchases\xE2\x80\xA6", 0);
     draw_list();
     if (library_grew()) {
-      refresh_library();
+      status[0] = 0;
+      if (ask_update()) {
+        refresh_library();
+      } else {
+        libraryStale = 1;
+        set_status("New purchases on J-Novel Club. Refresh library adds them.", 0);
+        show(SERIES, 0, 2);
+      }
     } else if (seq(status, "Checking for new purchases\xE2\x80\xA6")) {
       status[0] = 0;
     }

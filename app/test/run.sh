@@ -74,11 +74,29 @@ again "b"
 expect "Ascendance of a Bookworm: Part 1"
 grep -q "Reading your library" "$WORK/out" && { echo "FAIL [$CASE] library read again"; fails=$((fails + 1)); }
 
-run "new purchases are found on start" "b"
+# New purchases: the app asks first ("Update now" is selected).
+run "new purchases: update now" "b"
 JNC_BOOKS=26 python3 -I "$HERE/fixtures.py" "$WORK/net" "$WORK/fs.new"
-again "b"
+again "cb"
 expect "Checking for new purchases"
+expect "You bought volumes since the library was last read."
 expect "26 volumes in 7 series."
+
+run "new purchases: later" "b"
+JNC_BOOKS=26 python3 -I "$HERE/fixtures.py" "$WORK/net" "$WORK/fs.new"
+again "pc"
+expect "New purchases on J-Novel Club. Refresh library adds them."
+expect "New purchases to add"
+grep -q "26 volumes in 7 series." "$WORK/out" && { echo "FAIL [$CASE] library read without asking"; fails=$((fails + 1)); }
+again "pc"
+again "b"
+expect "New purchases to add"
+
+# The list's status sits at the bottom: the buttons stay put while it changes.
+run "status line at the bottom" "b"
+again "b"
+[ "$(grep -o "^text [0-9]*,[0-9]* Settings$" "$WORK/out" | sort -u | wc -l)" -eq 1 ] ||
+  { echo "FAIL [$CASE] Settings button moved"; fails=$((fails + 1)); }
 
 run "no new purchases" "b"
 again "b"
@@ -219,8 +237,8 @@ expect "Ascendance of a Bookworm: Part 1 Volume 1"
 TOUCH=1 run "touch: back arrow leaves settings" "ppct30,38;"
 last_frame | grep -q "Refresh library" || { echo "FAIL [$CASE] back arrow did not leave settings"; fails=$((fails + 1)); }
 
-# The two action buttons share a row (y 86-138 below the status line): taps pick by x.
-TOUCH=1 run "touch: Settings button" "t100,110;"
+# The two action buttons share a row (y 50-102): taps pick by x.
+TOUCH=1 run "touch: Settings button" "t100,76;"
 last_frame | grep -q "Sign in again" || { echo "FAIL [$CASE] Settings did not open"; fails=$((fails + 1)); }
 TOUCH=1 run "touch: Refresh button" ""
 TOUCH=1 again "t350,94;"
