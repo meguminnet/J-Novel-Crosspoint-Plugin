@@ -1,0 +1,49 @@
+# Push a tag such as v1.7.0 to publish a release. The tag must match
+# manifest.json's version. Builds and tests like CI, then attaches
+# jnc-<version>.zip (only the three files the plugin folder needs) to a
+# GitHub release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches manifest.json
+        run: |
+          version=$(node -p "require('./manifest.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error file=manifest.json::tag $GITHUB_REF_NAME does not match manifest.json version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - uses: ./.github/actions/dessen-setup
+      - name: Build app.bin
+        run: make -C app DESSEN="$DESSEN"
+      - name: Committed app.bin matches the source
+        run: git diff --exit-code --stat -- app.bin
+      - name: App tests (desktop runner)
+        run: make -C app test DESSEN="$DESSEN"
+      - name: Package
+        run: |
+          mkdir -p dist/jnc
+          cp app.bin manifest.json plugin.js dist/jnc/
+          (cd dist && zip -qr "jnc-$VERSION.zip" jnc)
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "dist/jnc-$VERSION.zip" \
+            --title "J-Novel Club $VERSION" --generate-notes \
+            --notes "Copy the files in the zip's jnc folder into the plugin's folder on the SD card. Needs CrossPoint firmware that runs dessen apps."

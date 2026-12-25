@@ -84,26 +84,26 @@ test('manifest.json has the fields the store and settings page need', async () =
 
 // --- web page: configuration -----------------------------------------------------
 
-test('saving writes the flat config the firmware reads', async () => {
+test('saving writes the flat config the reader app reads', async () => {
   const page = await configured();
   const cfg = page.savedConfig();
+  assert.deepEqual(Object.keys(cfg).sort(),
+    ['buy_with_coins', 'email', 'optimizer_key', 'password', 'server', 'use_server']);
   assert.equal(cfg.email, 'me@example.com');
-  assert.equal(cfg.api_base, 'https://labs.j-novel.club');
-  assert.equal(cfg.server_key, '');
-  for (const v of Object.values(cfg)) assert.equal(typeof v, 'string', 'firmware reads config.json as a flat string map');
+  for (const v of Object.values(cfg)) assert.equal(typeof v, 'string', 'the app reads config.json as a flat string map');
 });
 
-test('optimizer settings: key goes to the device only while the optimizer is on', async () => {
+test('optimizer settings: the switch turns it off without forgetting the URL and password', async () => {
   const page = await configured({ fill: { server: OPTIMIZER + '/', key: OPTIMIZER_KEY } });
   let cfg = page.savedConfig();
-  assert.equal(cfg.api_base, OPTIMIZER);
-  assert.equal(cfg.server_key, OPTIMIZER_KEY);
+  assert.equal(cfg.server, OPTIMIZER, 'trailing slash removed');
+  assert.equal(cfg.use_server, 'on');
   page.el['jn-use'].checked = false;
   await page.el['jn-use'].onchange();
   cfg = page.savedConfig();
-  assert.equal(cfg.api_base, 'https://labs.j-novel.club');
-  assert.equal(cfg.server_key, '', 'the optimizer password must never go to J-Novel Club');
-  assert.equal(cfg.optimizer_key, OPTIMIZER_KEY, 'but it stays saved for later');
+  assert.equal(cfg.use_server, 'off');
+  assert.equal(cfg.server, OPTIMIZER);
+  assert.equal(cfg.optimizer_key, OPTIMIZER_KEY, 'the password stays saved for later');
 });
 
 test('the optimizer switch starts off, even after a server URL is typed', async () => {
@@ -114,8 +114,6 @@ test('the optimizer switch starts off, even after a server URL is typed', async 
   await page.click('jn-save');
   const cfg = page.savedConfig();
   assert.equal(cfg.use_server, 'off');
-  assert.equal(cfg.api_base, 'https://labs.j-novel.club');
-  assert.equal(cfg.server_key, '');
   assert.equal(cfg.server, OPTIMIZER, 'the URL is still saved for when it is ticked');
   await page.click('jn-clear');
   assert.equal(page.el['jn-use'].checked, false, 'Clear resets the switch to off');
@@ -147,8 +145,7 @@ test('turning buying on asks first; saying no leaves it off', async () => {
 
 test('settings without buy_with_coins load with buying off', async () => {
   const page = await boot({ sd: { [PLUGIN_DIR + '/config.json']: {
-    email: 'a@b.c', password: 'p', server: '', optimizer_key: '', use_server: 'off',
-    api_base: 'https://labs.j-novel.club', server_key: '' } } });
+    email: 'a@b.c', password: 'p', server: '', optimizer_key: '', use_server: 'off' } } });
   assert.equal(page.el['jn-buy'].checked, false);
 });
 
@@ -163,16 +160,6 @@ test('saving rejects bad input', async () => {
   page.fill({ server: OPTIMIZER, key: '' });
   await page.click('jn-save');
   assert.match(page.status(), /optimizer password is required/);
-});
-
-test('settings from v1.3 (no use_server, key only in server_key) are upgraded on load', async () => {
-  const page = await boot({ sd: { [PLUGIN_DIR + '/config.json']: {
-    email: 'me@example.com', password: 'hunter2', server: OPTIMIZER, server_key: OPTIMIZER_KEY,
-    api_base: OPTIMIZER } } });
-  const cfg = page.savedConfig();
-  assert.equal(cfg.use_server, 'on');
-  assert.equal(cfg.optimizer_key, OPTIMIZER_KEY);
-  assert.match(page.status(), /updated for this version/);
 });
 
 test('Test button: good sign-in, wrong password, rate limit', async () => {

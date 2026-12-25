@@ -1,0 +1,195 @@
+# AGENTS.md: working on the J-Novel Club plugin
+
+Everything a new session (human or agent) needs to pick this repository up.
+`README.md` is for readers of the plugin only; keep developer detail here.
+
+## What this is
+
+A CrossPoint e-reader plugin with two parts:
+
+- **`app.bin`**: a dessen app (sandboxed RV32IM program run by the firmware
+  from the plugin's SD folder). Source: `app/jnc.c`, freestanding C, no libc,
+  built against the dessen SDK. This is the reader-side UI.
+- **`plugin.js`**: a card on the reader's web page (CrossPoint web UI,
+  `CrossPoint.registerPlugin`). Settings, the full-library page, the
+  "buy with coins" switch.
+- **`manifest.json`**: title, description, author, `version`. The firmware
+  lists the plugin from it (there is no `device.json` any more).
+
+Firmware: upstream crosspoint-reader PR 4559 (dessen runtime), not merged as
+of 2026-12. Firmware without dessen cannot run the plugin; the old
+`device.json` list was removed on purpose.
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `app/jnc.c` | The whole app (about 2,000 lines; sections marked `// ----`). |
+| `app/Makefile` | `make DESSEN=<dessen checkout>` builds `../app.bin`; `make test` runs `test/run.sh`. |
+| `app/DESSEN_COMMIT`, `app/FREEINK_SDK_COMMIT` | Pins for the SDK the app is built against and for the desktop runner. Keep in step with the firmware's dessen submodule. |
+| `app/test/fixtures.py` | Fake J-Novel Club (files named by URL) plus a fake SD card. Env: `JNC_BOOKS`, `BIG_BOOKS`, `BUY`, `JNC_COINS`. |
+| `app/test/run.sh` | App tests: feeds keys/taps to dessen's desktop runner and greps its draw trace. |
+| `app/test/shots.py`, `app/test/screenshots.sh` | Realistic library and the script that redraws `docs/screenshots/*.png`. |
+| `plugin.js`, `test/*.mjs` | Web card and its tests (`npm test`, Node 22, no dependencies; `test/mock-device.mjs` fakes the reader and J-Novel Club). |
+| `.github/` | CI and release workflows; `actions/dessen-setup` installs the toolchain and builds the runner. |
+| `docs/screenshots/` | README images, made by `app/test/screenshots.sh`. |
+
+`.gitattributes` keeps `app/`, `test/` and `package.json` out of GitHub's
+source archives.
+
+## Building and testing
+
+```sh
+pip install platformio
+pio pkg install -g -t "espressif/toolchain-riscv32-esp@12.2.0+20230208"
+git clone https://github.com/Free-Ink/dessen && git -C dessen checkout $(cat app/DESSEN_COMMIT)
+git clone https://github.com/Free-Ink/freeink-sdk && git -C freeink-sdk checkout $(cat app/FREEINK_SDK_COMMIT)
+make -C dessen build/dessen FREEINK_SDK=../freeink-sdk     # needs libssl-dev
+make -C app DESSEN=$PWD/dessen                              # app.bin
+make -C app test DESSEN=$PWD/dessen                         # app tests
+npm test                                                    # web card tests
+app/test/screenshots.sh $PWD/dessen                         # README screenshots
+```
+
+- Commit `app.bin` rebuilt with every change to `app/jnc.c`: CI fails when
+  the committed file differs from the build (the pinned toolchain makes it
+  byte-for-byte reproducible).
+- Desktop runner: keys `c` Confirm, `b` Back, `p`/`n` Up/Down, text lines for
+  keyboard input, `t<x>,<y>;` tap, `T<x>,<y>;` hold. Env: `DESSEN_BOARD=touch|buttons|both`,
+  `DESSEN_SCREEN=480x800`, `DESSEN_HINTS=1` (button bar),
+  `DESSEN_SNAPSHOT=x.png` (render the last frame), `DESSEN_FS_ROOT`,
+  `DESSEN_NET_ROOT`. A tap inside the app's `dsn_back_button` rect becomes Back.
+- Net fixtures are files at `<net>/<host><path>`, with `?` and other
+  characters the runner escapes written as `%3F` etc.; `<file>.status` sets the
+  HTTP status. The runner ignores the method, so POST fixtures are plain files.
+- App memory: 96 KB (`APP_MEM`) including an 8 KB stack. Check
+  `riscv32-esp-elf-size app/build/jnc.elf` after adding buffers (about 72 KB
+  used at 2.0.0).
+
+## CI and releases
+
+- `CI` runs on every branch push and pull request: web card tests; app build,
+  `app.bin` match check, app tests.
+- `Release` runs on tags `v*`: the tag must equal `v` + `manifest.json`'s
+  version; same checks; uploads `jnc-<version>.zip` (`app.bin`,
+  `manifest.json`, `plugin.js`) to a GitHub release with generated notes.
+- To release: bump `manifest.json` `version`, rebuild and commit `app.bin`,
+  merge to `main`, then `git tag v<version> && git push origin v<version>`.
+
+## Working agreement
+
+- Changes go to a work branch cut from `main`; the owner (GitHub
+  `meguminnet`) merges into `main` themself. Don't push to `main`.
+- Don't bump `manifest.json`'s version on your own: the owner says when.
+- Update `README.md` when behaviour a reader sees changes, and redraw the
+  screenshots if a screen in them changed.
+- Nothing here is verified on hardware unless the owner says so; say what was
+  tested (desktop runner, fixtures) and what wasn't (real J-Novel Club answers,
+  a real device).
+- Plain English, short sentences, for non-native readers, in UI text and docs.
+
+## Decisions (and why)
+
+- **No firmware changes** for this plugin: it must work on upstream
+  CrossPoint. Limits that need firmware (download progress, folder creation)
+  are documented, not worked around.
+- **The optimizer stays an optimizer**: the Matcha-Epub-Optimizer server only
+  fetches, validates, shrinks and serves EPUBs. It never lists libraries,
+  holds J-Novel Club credentials, or buys anything.
+- **Buying spends existing coins only**, never buys coins (card payments go
+  through Stripe with 3-D Secure that can't run on the reader, and a lost
+  reader could spend money). Buying is off by default, can only be turned on
+  from the web card (with a browser `confirm()`), and can be turned off on the
+  reader. Every purchase needs a deliberate second action (see below).
+- **Never persist a transient failure**: a failed refresh keeps the old cache
+  (two generations, `a`/`b`); a failed library read saves nothing.
+
+## The app (`app/jnc.c`)
+
+### Screens and input
+
+Modes `SERIES` (library by series), `VOLUMES` (a series), `BUY` (volumes not
+owned), plus modal loops: `settings()`, `confirm_buy()`, `ask_update()`, and
+`busy()` full-screen notes before blocking calls.
+
+- List screens: header, a row of outlined action buttons (Settings / Refresh
+  library on SERIES; "Buy with coins" on VOLUMES when buying is on), rows,
+  then the status (two small lines) at the **bottom** so the list never moves.
+- `navBar` = touch reader with no button bar (`has_touch && hint_height == 0`):
+  back arrow in every header (registered with `dsn_back_button`), Previous /
+  Next page buttons, thin row separators, no selection highlight.
+- `Choice` helpers draw one or two large buttons (side by side, stacked below
+  600 px wide), at least `min_touch` tall; the selected one is black.
+- Buy confirmation: buttons boards start on **Don't buy** (Down, then
+  Confirm, buys). Touch: a tap on Buy only selects it; a second tap or a hold
+  (`DSN_EV_LONG_PRESS`, touch only; buttons have no hold event) buys.
+- Volume rows show the title without the series name (`short_title`), and
+  the release date as the second line (`volume_sub`).
+
+### Library cache (on the card, in the plugin folder)
+
+- `lib-<g>NN.dat`: 32 records of 320 bytes per file (`Rec`: id, number,
+  flags, purchased, series, title, sub). `<g>` alternates `a`/`b` per read;
+  the old generation is deleted after the index is written (1,700 volumes
+  need at most 54 files).
+- `library.idx`: `JNC1`, u16 volume count, u16 series count, u32 build time,
+  generation byte, 3 spare; then the volume order (u16 record numbers, by
+  series hash then number), then the series table (u16 first position, u16
+  count, sorted A-Z by name). Max 1,700 volumes.
+- `Rec.sub` holds `volume.publishing` as `YYYY-MM-DD` (older caches hold
+  `volume.shortTitle`; shown only when it differs from the row title).
+- New purchases: at start, `GET /me/library?skip=<cached count>&limit=1`; any
+  book means the library grew (works whatever J-Novel Club's order). The app
+  asks Later / Update now; Later writes `later.dat` (u32 = the cache's build
+  time) so it asks only once per library read; a refresh deletes it.
+- Library pages are requested 8 at a time, halved while an answer doesn't fit
+  the 24 KB response buffer.
+
+### Other files
+
+`config.json` (flat string map, shared with the web card): `email`,
+`password`, `server`, `optimizer_key`, `use_server` (`on`/`off`),
+`buy_with_coins` (`on`/`off`). Downloads go through the optimizer only when
+`use_server` is `on` and `server` is set; the optimizer password is sent only
+to the optimizer (`X-Optimizer-Key`), never to J-Novel Club. The app's
+`save_config()` must write every key, or a sign-in on the reader drops one.
+Since 2.0.0 there is no migration of settings from the pre-dessen plugin
+(`api_base`/`server_key` from 1.x are ignored and dropped on the next save).
+`token.json`: `{"id": "<bearer token>"}`. `series.json`: temporary, during the
+buy list. `library-prefs.json`: web page only.
+
+### J-Novel Club API (unofficial, `https://labs.j-novel.club/app/v2`)
+
+From jnc-downloader (`jnc_api_tools.py`) and jncep; no official docs.
+
+| Call | Use |
+|---|---|
+| `POST /auth/login?format=json` `{"login","password","slim":true}` | token in `id`. 401/400 = wrong login. |
+| `GET /me/library?include=serie&format=json&skip=&limit=` | library; `books[]` with `volume` (id, title, number, publishing, shortTitle), `serie.title`, `status` (`PREORDER`), `purchased`; `pagination.lastPage`. |
+| `GET /me/library/volume/<id>?format=json` | `downloads[]` (`type` EPUB/PDF, `link`, plain GET). With `include=serie`: `serie.slug`. |
+| `GET /series/<slug>/aggregate?format=json` | no auth; all volumes (`volumes[].volume`: id, slug, title, number, publishing) with parts. Can be large: saved to the card with `fetch_to_sd`, scanned in 24 KB windows for `"volume":` objects. |
+| `GET /volumes/<slug>/price?format=json` | no auth; `coins`. |
+| `GET /me?format=json` | `coins` balance. |
+| `POST /me/coins/redeem/<volumeId>?format=json` | buy with coins: 204 ok, 402 not enough coins, 409 owned, 410 token expired, 404, 501 not sold for coins now. |
+
+401 and 410 mean an expired token: sign in again once and retry (also for the
+redeem POST, which J-Novel Club did not process). Coin prices: most light
+novels 799 coins since October 2025 (1 coin = US$0.01).
+
+### dessen ABI notes
+
+- Built against dessen 0.2 (`015fbc0`). `dsn_fetch_to_sd` takes a request
+  (`"GET <url>"` plus header lines), not a bare URL; a bare URL is
+  `DSN_ERR_INVALID` (-1). `DSN_ERR_CANCELLED` when Back/Home stops it.
+- `dsn_net_request` head: `"METHOD url\nHeader: value\n"`; response buffer
+  starts with u16 status and u16 header length.
+- No progress or folder creation for apps; downloads block the screen.
+
+## Open issues and ideas
+
+- Real-device checks still wanted: buy flow against the real store, the
+  series aggregate size, `volume.publishing` in real library answers.
+- Download progress needs firmware (`CrosspointServices` passes no progress to
+  `downloadToFile`).
+- Web card has no screenshot in the README (it renders inside the reader's web
+  UI).

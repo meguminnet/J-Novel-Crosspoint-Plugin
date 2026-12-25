@@ -1,0 +1,37 @@
+# The RISC-V toolchain, plus dessen and freeink-sdk at the commits recorded
+# in app/DESSEN_COMMIT and app/FREEINK_SDK_COMMIT, with dessen's desktop
+# runner built. Sets DESSEN to the dessen checkout.
+name: dessen setup
+description: Toolchain and dessen desktop runner for building and testing app.bin
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Cache the toolchain
+      uses: actions/cache@v4
+      with:
+        path: ~/.platformio
+        key: pio-riscv32-esp-12.2.0+20230208
+    - name: RISC-V toolchain
+      shell: bash
+      run: |
+        pip install --quiet platformio
+        pio pkg install -g -t "espressif/toolchain-riscv32-esp@12.2.0+20230208"
+    - name: Host libraries
+      shell: bash
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq libssl-dev
+    - name: dessen and freeink-sdk
+      shell: bash
+      run: |
+        set -eu
+        fetch() {  # fetch <repo> <commit> <dir>
+          git init -q "$3"
+          git -C "$3" fetch -q --depth 1 "https://github.com/Free-Ink/$1" "$2"
+          git -C "$3" checkout -q FETCH_HEAD
+        }
+        fetch dessen "$(cat app/DESSEN_COMMIT)" "$RUNNER_TEMP/dessen"
+        fetch freeink-sdk "$(cat app/FREEINK_SDK_COMMIT)" "$RUNNER_TEMP/freeink-sdk"
+        make -C "$RUNNER_TEMP/dessen" build/dessen FREEINK_SDK="$RUNNER_TEMP/freeink-sdk" >/dev/null
+        echo "DESSEN=$RUNNER_TEMP/dessen" >> "$GITHUB_ENV"

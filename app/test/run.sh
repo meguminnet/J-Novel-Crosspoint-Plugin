@@ -175,7 +175,7 @@ expect_no_file "app/library.idx"
 
 run "optimizer switch" "ppcncb" optimizer
 expect "Downloads now come straight from J-Novel Club."
-grep -q '"use_server":"off","api_base":"https://labs.j-novel.club","server_key":""' "$WORK/fs/app/config.json" ||
+grep -q '"optimizer_key":"k","use_server":"off"' "$WORK/fs/app/config.json" ||
   { echo "FAIL [$CASE] optimizer not switched off in config.json"; fails=$((fails + 1)); }
 
 SETUP='f="$WORK/net/opt.test/app/v2/me/library/volume/vol01%3Fformat=json"; mkdir -p "${f%/*}"; echo "{\"error\":\"wrong or missing optimizer password\"}" > "$f"; echo 401 > "$f.status"' run "optimizer password refused" "nnnnncc" optimizer
