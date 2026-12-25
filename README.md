@@ -51,6 +51,9 @@ doesn't respond until it's done. Up to 1,700 volumes are kept.
 - Open a volume to download it to the `/J-Novel Club/` folder. Volumes already
   there are marked **On reader** and open straight away. **Preorder** volumes
   can be downloaded once they're out.
+- To stop a download, press **Back** (or tap the back arrow on a touch screen
+  without buttons). Nothing is saved, and a copy already on the card stays as
+  it was. Open the volume again to start over.
 - **With buttons:** Up and Down move, Confirm opens, Back goes back. Going
   past the last row turns the page.
 - **On a touch screen without buttons:** tap to open, use the **back arrow**
@@ -139,8 +142,9 @@ card, so keep the card somewhere safe.
 - **"No connection"**: check the reader's Wi-Fi, and that J-Novel Club (or your
   optimizer server) is reachable.
 - **The reader doesn't respond for a while**: it's downloading, buying or
-  reading your library. The firmware can't show progress for apps yet; wait
-  for it to finish.
+  reading your library. The firmware can't show progress for apps yet. A
+  download can be stopped with Back; reading the library and buying can't, so
+  wait for them to finish.
 - **A volume won't download**: it may be a preorder that isn't out yet, or
   only available as a PDF.
 - **Books land at the top of the card**: create a `J-Novel Club` folder on the

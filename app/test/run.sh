@@ -140,6 +140,16 @@ expect " Volume 1"
 grep "^text [0-9]*,[0-9]* Volume [0-9]*$" "$WORK/out" | tail -5 | grep -o "Volume [0-9]*" | tr '\n' ' ' |
   grep -q "Volume 1 Volume 2 Volume 3 Volume 4 Volume 5" || { echo "FAIL [$CASE] big series out of order"; fails=$((fails + 1)); }
 
+# A download that stalls is stopped with Back: nothing is kept, and the Back
+# that stopped it does not also leave the volume list.
+SETUP='for f in "$WORK/net/dl.test/"*.epub; do touch "$f.stall"; done' run "download stopped" "nnnnnccb"
+expect "Press Back to stop."
+expect "Download stopped. Nothing was saved."
+expect_no_file "J-Novel Club/Héros “Quoted” ’s - Vol_2.epub"
+expect_no_file "J-Novel Club/Héros “Quoted” ’s - Vol_2.epub.part"
+[ "$(grep '^text 28,16 ' "$WORK/out" | tail -1)" = "text 28,16 Héros “Quoted”" ] ||
+  { echo "FAIL [$CASE] Back left the volume list"; fails=$((fails + 1)); }
+
 run "download direct" "nnnnncc"
 expect "Downloading"
 expect "Saved to /J-Novel Club."
