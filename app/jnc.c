@@ -448,28 +448,37 @@ static int actions(void) { return mode == SERIES ? 2 : mode == VOLUMES && buyOn(
 static int volCount, seriesCount, cacheLoaded;
 static uint32_t builtAt;
 
-static void action_label(int i, char *out, int cap) {
+// An action button's label and its smaller second line ("" for none).
+static void action_label(int i, const char **label, char *sub, int cap) {
   Sb s;
-  sb_init(&s, out, cap);
+  sb_init(&s, sub, cap);
   if (mode == VOLUMES) {
-    sb_add(&s, "Buy a volume of this series with coins");
+    *label = "Buy with coins";
+    sb_add(&s, "Volumes you don't own");
     return;
   }
   if (i == 0) {
-    sb_add(&s, "Settings and account");
+    *label = "Settings";
+    sb_add(&s, "Account, optimizer");
     return;
   }
-  sb_add(&s, cacheLoaded ? "Refresh library" : "Read your library");
+  *label = cacheLoaded ? "Refresh library" : "Read your library";
   uint32_t now = dsn_time();
   if (cacheLoaded && builtAt && now >= builtAt) {
     uint32_t days = (now - builtAt) / 86400;
-    sb_add(&s, " (updated ");
+    sb_add(&s, "Updated ");
     if (days == 0) sb_add(&s, "today");
     else if (days == 1) sb_add(&s, "yesterday");
     else sb_int(&s, (int)days), sb_add(&s, " days ago");
-    sb_add(&s, ")");
   }
 }
+
+// The action buttons sit in one row above the list.
+static int actionRowHeight(void) {
+  int h = bodyLh + smallLh + 20;
+  return h < minTouch ? minTouch : h;
+}
+#define ACTION_GAP 12
 
 static char seriesName[96];
 static int itemTop[MAX_ROWS + 3];  // y of each item as last drawn, for taps
@@ -507,15 +516,23 @@ static void draw_list(void) {
   }
   int y = header(mode == SERIES ? "J-Novel Club" : seriesName, right[0] ? right : 0);
   int n = actions();
-  for (int i = 0; i < n; i++) {
-    int h = actionHeight();
-    itemTop[i] = y;
-    if (sel == i && !navBar) dsn_fill_round(gutter - 12, y + 2, W - 2 * gutter + 24, h - 4, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
-    action_label(i, label, sizeof label);
-    text(gutter, y + 8, W - 2 * gutter, bodyLh, label, DSN_FONT_BODY, DSN_ALIGN_LEFT, 1, 0);
-    y += h;
+  if (n) {
+    // Outlined buttons in one row, so they don't read as library entries.
+    int bh = actionRowHeight(), bw = (W - 2 * gutter - ACTION_GAP * (n - 1)) / n;
+    y += 4;
+    for (int i = 0; i < n; i++) {
+      int bx = gutter + i * (bw + ACTION_GAP), on = sel == i && !navBar;
+      const char *main;
+      itemTop[i] = y;
+      if (on) dsn_fill_round(bx, y, bw, bh, DSN_BLACK, 14, DSN_CORNERS_ALL);
+      else dsn_stroke(bx, y, bw, bh, DSN_BLACK, 2, 14, DSN_CORNERS_ALL);
+      action_label(i, &main, label, sizeof label);
+      int ty = y + (bh - bodyLh - (label[0] ? smallLh : 0)) / 2, inv = on ? DSN_TEXT_INVERTED : 0;
+      text(bx + 8, ty, bw - 16, bodyLh, main, DSN_FONT_BODY, DSN_ALIGN_CENTER, 1, DSN_TEXT_BOLD | inv);
+      if (label[0]) text(bx + 8, ty + bodyLh, bw - 16, smallLh, label, DSN_FONT_SMALL, DSN_ALIGN_CENTER, 1, inv);
+    }
+    y += bh + ACTION_GAP;
   }
-  if (n) dsn_line(gutter, y, W - gutter, y, 1, DSN_LIGHT_GRAY);
   int rh = rowHeight();
   if (!rowCount && cacheLoaded)
     text(gutter, y + 16, W - 2 * gutter, bodyLh,
@@ -550,7 +567,7 @@ static void draw_list(void) {
 
 // Rows that fit one screen below the action rows, at most MAX_ROWS.
 static int rows_per_screen(void) {
-  int top = 16 + titleLh + 6 + 8 + 2 * smallLh + 4 + 2 * actionHeight();  // header with a status line
+  int top = 16 + titleLh + 6 + 8 + 2 * smallLh + 4 + 4 + actionRowHeight() + ACTION_GAP;  // header with a status line
   int n = (H - hintH - smallLh - 16 - pagerHeight() - top) / rowHeight();
   return n < 1 ? 1 : n > MAX_ROWS ? MAX_ROWS : n;
 }
@@ -611,7 +628,7 @@ static void net_error(const char *what, int r) {
 // Signs in with config.json's email and password. 1 on success.
 static int login(void) {
   if (!cfg.email[0] || !cfg.password[0]) {
-    set_status("Not signed in. Open Settings and account to sign in.", 0);
+    set_status("Not signed in. Open Settings to sign in.", 0);
     return 0;
   }
   char payload[400];
@@ -1164,7 +1181,7 @@ static void download(Row *row) {
 
   r = fetch_file(url, dest);
   if (r <= 0) {
-    if (r == DSN_ERR_IO && fellBack == 0 && server) set_status("Download failed. Check the optimizer server, or turn it off in Settings and account.", 0);
+    if (r == DSN_ERR_IO && fellBack == 0 && server) set_status("Download failed. Check the optimizer server, or turn it off in Settings.", 0);
     else net_error("Download failed", r == 0 ? DSN_ERR_IO : r);
     return;
   }
@@ -1735,7 +1752,7 @@ int main(void) {
   } else if (cfg.email[0] && cfg.password[0]) {
     refresh_library();
   } else {
-    set_status("Sign in first: open Settings and account.", 0);
+    set_status("Sign in first: open Settings.", 0);
     show(SERIES, 0, 0);
   }
 
@@ -1746,8 +1763,14 @@ int main(void) {
       t = pager_hit(DSN_EV_X(e), DSN_EV_Y(e)) < 0 ? DSN_EV_SWIPE_DOWN : DSN_EV_SWIPE_UP;
     } else if (t == DSN_EV_TAP) {
       int y = DSN_EV_Y(e), hit = -1;
-      for (int i = 0; i < n + rowCount; i++)
+      for (int i = n; i < n + rowCount; i++)
         if (y >= itemTop[i] && y < itemTop[i + 1]) hit = i;
+      if (n && y >= itemTop[0] && y < itemTop[0] + actionRowHeight()) {  // the button row: by x
+        int bw = (W - 2 * gutter - ACTION_GAP * (n - 1)) / n;
+        hit = (DSN_EV_X(e) - gutter) / (bw + ACTION_GAP);
+        if (hit < 0) hit = 0;
+        if (hit >= n) hit = n - 1;
+      }
       if (hit < 0) continue;
       sel = hit;
       t = DSN_EV_CONFIRM;

@@ -44,7 +44,8 @@ LIB="$WORK/net/labs.j-novel.club/app/v2/me/library%3Finclude=serie&format=json"
 # The app opens on the series list (Part 1 is selected); Confirm opens a series.
 run "library is read and sorted by series" "b"
 expect "25 volumes in 6 series."
-expect "Refresh library (updated today)"
+expect "Refresh library"
+expect "Updated today"
 expect "Page 1/2"
 expect "Ascendance of a Bookworm: Part 1"
 expect "4 volumes"
@@ -163,10 +164,11 @@ expect_file "Ascendance of a Bookworm - Part 1 Volume 1.epub"
 # Buy row comes first when buying is on.
 B1="J-Novel Club/Ascendance of a Bookworm - Part 1 Volume 2.epub"
 run "buying off: no Buy row" "c"
-grep -q "Buy a volume" "$WORK/out" && { echo "FAIL [$CASE] Buy row shown while buying is off"; fails=$((fails + 1)); }
+grep -q "Buy with coins" "$WORK/out" && { echo "FAIL [$CASE] Buy row shown while buying is off"; fails=$((fails + 1)); }
 
 BUY=1 run "buy list: volumes not in the library" "cc"
-expect "Buy a volume of this series with coins"
+expect "Buy with coins"
+expect "Volumes you don't own"
 expect "3 volumes you don't own."
 expect "Ascendance of a Bookworm: Part 1 Volume 2"
 expect "Ascendance of a Bookworm: Part 1 Volume 6"
@@ -216,6 +218,13 @@ expect "Ascendance of a Bookworm: Part 1 Volume 1"
 
 TOUCH=1 run "touch: back arrow leaves settings" "ppct30,38;"
 last_frame | grep -q "Refresh library" || { echo "FAIL [$CASE] back arrow did not leave settings"; fails=$((fails + 1)); }
+
+# The two action buttons share a row (y 86-138 below the status line): taps pick by x.
+TOUCH=1 run "touch: Settings button" "t100,110;"
+last_frame | grep -q "Sign in again" || { echo "FAIL [$CASE] Settings did not open"; fails=$((fails + 1)); }
+TOUCH=1 run "touch: Refresh button" ""
+TOUCH=1 again "t350,94;"
+expect "Reading your library"
 
 TOUCH=1 JNC_BOOKS=425 run "touch: page buttons" ""
 TOUCH=1 again "t300,770;t300,770;t100,770;"

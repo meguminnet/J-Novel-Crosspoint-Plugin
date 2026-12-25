@@ -35,7 +35,7 @@ the device web page. Firmware without dessen apps can't run it.
 
 ## Set up
 
-Sign in on the reader (**Plugins → J-Novel Club → Settings and account → Sign
+Sign in on the reader (**Plugins → J-Novel Club → Settings → Sign
 in to J-Novel Club**), or from a browser as below. The optimizer server's URL
 and password can only be set from the browser.
 
@@ -70,7 +70,7 @@ and password can only be set from the browser.
 ### On the reader
 
 1. Go to **Plugins → J-Novel Club**.
-2. The first time, choose **Settings and account → Sign in to J-Novel Club**
+2. The first time, choose **Settings → Sign in to J-Novel Club**
    and type your email and password with the reader's keyboard. They are saved
    to the same `config.json` the web page uses, so you can also sign in from
    the web page as before. The password shows on screen while you type.
@@ -81,7 +81,8 @@ and password can only be set from the browser.
    volumes are kept.
 4. Your library is listed by series, A to Z, with the number of volumes in
    each. Press Confirm on a series to see its volumes in order; Back returns to
-   the series list. Press Down on the last row (or swipe up) for the next page,
+   the series list. **Settings** and **Refresh library** are the two buttons
+   above the list. Press Down on the last row (or swipe up) for the next page,
    Up on the first row (or swipe down) for the previous one. On a touch reader
    without buttons, every screen has a back arrow at the top left, and long
    lists have **Previous page** and **Next page** buttons at the bottom.
@@ -94,7 +95,7 @@ and password can only be set from the browser.
    keeping it. Volumes already on the card are marked **On reader**; Confirm
    opens them. Volumes marked **Preorder** can't be downloaded until they are
    released.
-7. **Settings and account** also turns the optimizer server on or off. The
+7. **Settings** also turns the optimizer server on or off. The
    server's URL and password are still set on the web page. If the optimizer
    doesn't answer, the app downloads straight from J-Novel Club and says so.
 
@@ -102,7 +103,7 @@ and password can only be set from the browser.
 
 Only when **Buy volumes with coins on the reader** is ticked on the web page.
 
-1. Open a series. The first row is **Buy a volume of this series with coins**.
+1. Open a series. Above its volumes is a **Buy with coins** button.
 2. The app asks J-Novel Club for every volume of the series and lists the ones
    not in your library. Volumes not released yet are marked **Preorder**, with
    their release date.
