@@ -1,0 +1,40 @@
+# Tests the web card, builds app.bin and runs the app against a fake
+# J-Novel Club in dessen's desktop runner. Also checks that the committed
+# app.bin is the one the source builds.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  web-card:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dessen-setup
+      - name: Build app.bin
+        run: make -C app DESSEN="$DESSEN"
+      - name: Committed app.bin matches the source
+        run: |
+          if ! git diff --quiet -- app.bin; then
+            echo "::error file=app.bin::app.bin is out of date: run 'make -C app' and commit app.bin"
+            exit 1
+          fi
+      - name: App tests (desktop runner)
+        run: make -C app test DESSEN="$DESSEN"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app.bin
+          path: app.bin

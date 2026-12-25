@@ -134,6 +134,15 @@ not respond and there is no progress bar; the firmware does not offer either to 
 `/J-Novel Club/` folder doesn't exist, books are saved at the top of the card
 (apps can't create folders yet).
 
+GitHub Actions (`.github/workflows/`) run the web card tests, build `app.bin`,
+check that the committed `app.bin` matches the source, and run the app tests on
+every push to `main` and every pull request. To publish a release, set the new
+version in `manifest.json`, commit `app.bin` rebuilt, then push a tag `v<version>`
+(for example `git tag v1.7.0 && git push origin v1.7.0`): the Release workflow
+checks the tag against `manifest.json`, runs everything again and attaches
+`jnc-<version>.zip` (`app.bin`, `manifest.json`, `plugin.js`) to a GitHub release.
+`app/DESSEN_COMMIT` and `app/FREEINK_SDK_COMMIT` pin what the build and tests use.
+
 To build `app.bin` yourself, see `app/Makefile` (it needs a
 [dessen](https://github.com/Free-Ink/dessen) checkout matching your firmware
 and PlatformIO's RISC-V toolchain); `make test` runs the app against a fake
