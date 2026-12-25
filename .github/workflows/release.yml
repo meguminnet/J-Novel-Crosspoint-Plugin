@@ -44,6 +44,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "dist/jnc-$VERSION.zip" \
-            --title "J-Novel Club $VERSION" --generate-notes \
-            --notes "Copy the files in the zip's jnc folder into the plugin's folder on the SD card. Needs CrossPoint firmware that runs dessen apps."
+          # A release made on the GitHub web page already exists: add the zip to it.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "dist/jnc-$VERSION.zip" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "dist/jnc-$VERSION.zip" \
+              --title "J-Novel Club $VERSION" --generate-notes \
+              --notes "Copy the files in the zip's jnc folder into the plugin's folder on the SD card. Needs CrossPoint firmware that runs dessen apps."
+          fi
