@@ -1393,7 +1393,7 @@ static void load_buy_rows(void) {
     scopy(row->title, sizeof row->title, b->title, slen(b->title));
     Sb s;
     sb_init(&s, row->sub, sizeof row->sub);
-    if (b->preorder && b->out[0]) sb_add(&s, "Out "), sb_add(&s, b->out);
+    if (b->out[0]) sb_add(&s, b->preorder ? "Out " : "Released "), sb_add(&s, b->out);
     scopy(row->status, sizeof row->status, b->preorder ? "PREORDER" : "", b->preorder ? 8 : 0);
     row->onReader = 0;
   }
