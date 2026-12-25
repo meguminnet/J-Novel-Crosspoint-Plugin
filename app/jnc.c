@@ -549,6 +549,18 @@ static int http(const char *method, const char *url, int auth, int optimizer, co
   return st;
 }
 
+// Saves a GET to dest; the bytes saved or a DSN_ERR_*. dessen 0.2 takes a
+// request ("GET <url>" and header lines), not a bare URL.
+static int fetch_file(const char *url, const char *dest) {
+  char req[1040];
+  Sb s;
+  sb_init(&s, req, sizeof req);
+  sb_add(&s, "GET ");
+  sb_add(&s, url);
+  if (s.overflow) return DSN_ERR_INVALID;
+  return dsn_fetch_to_sd(req, s.n, dest, slen(dest));
+}
+
 static void net_error(const char *what, int r) {
   Sb s;
   sb_init(&s, status, sizeof status);
@@ -556,6 +568,8 @@ static void net_error(const char *what, int r) {
   if (r == -100) sb_add(&s, ": no saved Wi-Fi network. Connect once from Settings, Wi-Fi.");
   else if (r == DSN_ERR_TOO_BIG) sb_add(&s, ": the answer was too large.");
   else if (r == DSN_ERR_IO) sb_add(&s, ": no connection (Wi-Fi, server down, or low memory).");
+  else if (r == DSN_ERR_CANCELLED) sb_add(&s, ": stopped.");
+  else if (r == DSN_ERR_DENIED) sb_add(&s, ": the server refused it.");
   else if (r < 0) sb_add(&s, ": request refused by the reader."), sb_int(&s, r);
   else sb_add(&s, ": HTTP "), sb_int(&s, r);
 }
@@ -1114,7 +1128,7 @@ static void download(Row *row) {
     break;
   }
 
-  r = dsn_fetch_to_sd(url, slen(url), dest, slen(dest));
+  r = fetch_file(url, dest);
   if (r <= 0) {
     if (r == DSN_ERR_IO && fellBack == 0 && server) set_status("Download failed. Check the optimizer server, or turn it off in Settings and account.", 0);
     else net_error("Download failed", r == 0 ? DSN_ERR_IO : r);
@@ -1350,7 +1364,7 @@ static int find_unowned(void) {
   sb_add(&s, "/aggregate?format=json");
   char path[128];
   app_path(path, sizeof path, "series.json");
-  st = dsn_fetch_to_sd(url, slen(url), path, slen(path));
+  st = fetch_file(url, path);
   if (st <= 0) {
     dsn_fs_delete(path, slen(path));
     net_error("Could not read the series", st == 0 ? DSN_ERR_IO : st);

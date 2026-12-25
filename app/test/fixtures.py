@@ -10,6 +10,8 @@ JNC = os.path.join(net, "labs.j-novel.club", "app", "v2")
 
 
 def write(path, data, status=None):
+    if path.startswith(net):  # the runner's file name for a URL: '?' and the like as %XX
+        path = net + "".join("%%%02X" % ord(c) if c in '\\:*?"<>|' else c for c in path[len(net):])
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(data if isinstance(data, bytes) else data.encode())
