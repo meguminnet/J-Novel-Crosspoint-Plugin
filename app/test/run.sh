@@ -59,10 +59,10 @@ expect "Héros “Quoted”"
 expect "1 volume"
 
 run "volumes of a series, in order" "c"
-expect "Ascendance of a Bookworm: Part 1 Volume 1"
+expect " Volume 1"
 expect "On reader"
 expect "Preorder"
-grep "Part 1 Volume [0-9]" "$WORK/out" | tail -4 | grep -o "Volume [0-9]" | tr '\n' ' ' |
+grep "^text [0-9]*,[0-9]* Volume [0-9]$" "$WORK/out" | tail -4 | grep -o "Volume [0-9]" | tr '\n' ' ' |
   grep -q "Volume 1 Volume 3 Volume 4 Volume 5" || { echo "FAIL [$CASE] volumes not in number order"; fails=$((fails + 1)); }
 
 run "back returns to the series list" "cb"
@@ -133,8 +133,8 @@ JNC_BOOKS=425 run "big library" "b"
 expect "425 volumes in 46 series."
 expect "Page 1/10"
 again "nnnnnnnnnnc"
-expect "Big Series 05 Volume 1"
-grep "Big Series 05 Volume" "$WORK/out" | tail -5 | grep -o "Volume [0-9]*" | tr '\n' ' ' |
+expect " Volume 1"
+grep "^text [0-9]*,[0-9]* Volume [0-9]*$" "$WORK/out" | tail -5 | grep -o "Volume [0-9]*" | tr '\n' ' ' |
   grep -q "Volume 1 Volume 2 Volume 3 Volume 4 Volume 5" || { echo "FAIL [$CASE] big series out of order"; fails=$((fails + 1)); }
 
 run "download direct" "nnnnncc"
@@ -193,9 +193,10 @@ BUY=1 run "buy list: volumes not in the library" "cc"
 expect "Buy with coins"
 expect "Volumes you don't own"
 expect "3 volumes you don't own."
-expect "Ascendance of a Bookworm: Part 1 Volume 2"
-expect "Ascendance of a Bookworm: Part 1 Volume 6"
-expect "Ascendance of a Bookworm: Part 1 Volume 7"
+expect " Volume 2"
+expect " Volume 6"
+expect " Volume 7"
+grep -q "^text [0-9]*,[0-9]* Ascendance of a Bookworm: Part 1 Volume" "$WORK/out" && { echo "FAIL [$CASE] series name repeated in rows"; fails=$((fails + 1)); }
 expect "Out 2099-01-01"
 grep -q "Fake" "$WORK/out" && { echo "FAIL [$CASE] volume text inside a description was listed"; fails=$((fails + 1)); }
 expect_no_file "app/series.json"
@@ -227,7 +228,7 @@ expect_file "$B1"
 
 TOUCH=1 BUY=1 run "touch: Don't buy leaves" "ccct240,638;"
 expect "Tap Buy twice, or hold it, to buy."
-expect "Ascendance of a Bookworm: Part 1 Volume 6"
+expect " Volume 6"
 expect_no_file "$B1"
 
 TOUCH=1 BUY=1 run "touch: a tap beside the buttons does nothing" "ccct240,500;t240,500;"
@@ -237,7 +238,7 @@ expect_no_file "$B1"
 last_frame() { awk '/^refresh/{last=f; f=""; next} {f=f $0 "\n"} END{printf "%s", last}' "$WORK/out"; }
 TOUCH=1 run "touch: back arrow leaves a series" "ct30,38;"
 last_frame | grep -q "4 volumes" || { echo "FAIL [$CASE] back arrow did not return to the series"; fails=$((fails + 1)); }
-expect "Ascendance of a Bookworm: Part 1 Volume 1"
+expect " Volume 1"
 
 TOUCH=1 run "touch: back arrow leaves settings" "ppct30,38;"
 last_frame | grep -q "Refresh library" || { echo "FAIL [$CASE] back arrow did not leave settings"; fails=$((fails + 1)); }

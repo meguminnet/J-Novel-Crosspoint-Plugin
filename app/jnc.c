@@ -493,14 +493,15 @@ static int pagerTop;  // y of the page buttons as last drawn, 0 when none
 // "Down: next page" line.
 static int list_status_top(void) { return H - hintH - smallLh - 16 - pagerHeight() - 2 * smallLh - 4; }
 
-// Previous / Next buttons along the bottom; one greyed out at either end.
+// Previous / Next buttons along the bottom; only the ones that lead somewhere.
 static void draw_pager(void) {
   int h = pagerHeight(), gap = 16, w = (W - 2 * gutter - gap) / 2;
   pagerTop = H - 12 - h;
   for (int i = 0; i < 2; i++) {
     int x = gutter + i * (w + gap), live = i == 0 ? skip > 0 : skip + limit < total;
-    dsn_stroke(x, pagerTop, w, h, live ? DSN_BLACK : DSN_LIGHT_GRAY, live ? 2 : 1, 14, DSN_CORNERS_ALL);
-    if (live) text(x + 8, pagerTop + (h - bodyLh) / 2, w - 16, bodyLh, i == 0 ? "Previous page" : "Next page", DSN_FONT_BODY, DSN_ALIGN_CENTER, 1, 0);
+    if (!live) continue;  // nothing that way: no button
+    dsn_stroke(x, pagerTop, w, h, DSN_BLACK, 2, 14, DSN_CORNERS_ALL);
+    text(x + 8, pagerTop + (h - bodyLh) / 2, w - 16, bodyLh, i == 0 ? "Previous page" : "Next page", DSN_FONT_BODY, DSN_ALIGN_CENTER, 1, 0);
   }
 }
 
@@ -509,6 +510,18 @@ static int pager_hit(int x, int y) {
   if (!pagerTop || y < pagerTop - 8) return 0;
   if (x < W / 2) return skip > 0 ? -1 : 0;
   return skip + limit < total ? 1 : 0;
+}
+
+// A volume's title without its series' name in front ("Volume 3" for
+// "Series Name: Volume 3"), so a series' volumes can be told apart.
+static const char *short_title(const char *title) {
+  int n = slen(seriesName), i = 0;
+  if (n < 3 || slen(title) <= n) return title;
+  while (i < n && lower((unsigned char)title[i]) == lower((unsigned char)seriesName[i])) i++;
+  if (i < n) return title;
+  const char *rest = title + n;
+  while (*rest == ' ' || *rest == ':' || *rest == '-' || *rest == ',') rest++;
+  return *rest ? rest : title;
 }
 
 static void draw_list(void) {
@@ -556,10 +569,12 @@ static void draw_list(void) {
     if (sel == n + i && !navBar) dsn_fill_round(gutter - 12, y + 4, W - 2 * gutter + 24, rh - 8, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
     const char *mark = r->onReader ? "On reader" : seq(r->status, "PREORDER") ? "Preorder" : 0;
     int mw = mark ? (int)(dsn_measure_text(mark, slen(mark), DSN_FONT_SMALL, 0) >> 16) + 12 : 0;
-    text(gutter, y + 8, W - 2 * gutter - mw, bodyLh, r->title, DSN_FONT_BODY, DSN_ALIGN_LEFT, 1,
+    text(gutter, y + 8, W - 2 * gutter - mw, bodyLh, mode == SERIES ? r->title : short_title(r->title), DSN_FONT_BODY,
+         DSN_ALIGN_LEFT, 1,
          r->onReader ? 0 : DSN_TEXT_BOLD);
     if (r->sub[0]) text(gutter, y + 8 + bodyLh, W - 2 * gutter - mw, smallLh, r->sub, DSN_FONT_SMALL, DSN_ALIGN_LEFT, 1, 0);
     if (mark) text(W - gutter - mw + 12, y + 8, mw - 12, smallLh, mark, DSN_FONT_SMALL, DSN_ALIGN_RIGHT, 1, 0);
+    if (navBar) dsn_line(gutter, y + rh - 1, W - gutter, y + rh - 1, 1, DSN_LIGHT_GRAY);  // rows as tap targets
   }
   itemTop[n + rowCount] = y;
   pagerTop = 0;
@@ -1904,7 +1919,7 @@ int main(void) {
           if (buyCount) {
             sb_int(&s, buyCount);
             sb_add(&s, buyCount == 1 ? " volume" : " volumes");
-            sb_add(&s, " you don't own. Confirm shows the price; nothing is bought without a second Confirm.");
+            sb_add(&s, navBar ? " you don't own. Tap one to see its price." : " you don't own. Confirm shows the price.");
           }
         } else {
           show(VOLUMES, skip, sel);
