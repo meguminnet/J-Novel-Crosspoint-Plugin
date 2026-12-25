@@ -82,7 +82,9 @@ and password can only be set from the browser.
 4. Your library is listed by series, A to Z, with the number of volumes in
    each. Press Confirm on a series to see its volumes in order; Back returns to
    the series list. Press Down on the last row (or swipe up) for the next page,
-   Up on the first row (or swipe down) for the previous one.
+   Up on the first row (or swipe down) for the previous one. On a touch reader
+   without buttons, every screen has a back arrow at the top left, and long
+   lists have **Previous page** and **Next page** buttons at the bottom.
 5. Each time the app starts it checks J-Novel Club for new purchases and, if
    there are any, reads the library again. **Refresh library** (it shows when
    the list was last read) does the same by hand, for example to update

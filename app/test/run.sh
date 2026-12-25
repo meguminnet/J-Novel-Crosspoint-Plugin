@@ -208,6 +208,24 @@ expect_no_file "$B1"
 TOUCH=1 BUY=1 run "touch: a tap beside the buttons does nothing" "ccct240,500;t240,500;"
 expect_no_file "$B1"
 
+# Touch-only readers: a back arrow (taps at its spot are Back) and page buttons.
+last_frame() { awk '/^refresh/{last=f; f=""; next} {f=f $0 "\n"} END{printf "%s", last}' "$WORK/out"; }
+TOUCH=1 run "touch: back arrow leaves a series" "ct30,38;"
+last_frame | grep -q "4 volumes" || { echo "FAIL [$CASE] back arrow did not return to the series"; fails=$((fails + 1)); }
+expect "Ascendance of a Bookworm: Part 1 Volume 1"
+
+TOUCH=1 run "touch: back arrow leaves settings" "ppct30,38;"
+last_frame | grep -q "Refresh library" || { echo "FAIL [$CASE] back arrow did not leave settings"; fails=$((fails + 1)); }
+
+TOUCH=1 JNC_BOOKS=425 run "touch: page buttons" ""
+TOUCH=1 again "t300,770;t300,770;t100,770;"
+expect "Next page"
+expect "Page 3/"
+last_frame | grep -q "Page 2/" || { echo "FAIL [$CASE] Previous page did not go back"; fails=$((fails + 1)); }
+
+TOUCH=1 run "touch: no page buttons on a single page" ""
+grep -q "Next page" "$WORK/out" && { echo "FAIL [$CASE] page buttons on a single page"; fails=$((fails + 1)); }
+
 BUY=1 JNC_COINS=100 run "not enough coins" "cccnc"
 expect "not enough. Coins can be bought on j-novel.club."
 grep -q "Buy for 799 coins" "$WORK/out" && { echo "FAIL [$CASE] Buy offered without enough coins"; fails=$((fails + 1)); }

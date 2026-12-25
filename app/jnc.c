@@ -295,6 +295,9 @@ static int rowCount, skip, limit, total, sel;
 static char status[200];
 
 static int W, H, gutter, hintH, titleLh, bodyLh, smallLh, minTouch, hasTouch;
+// A touch reader with no button hints gets an on-screen back arrow and page
+// buttons instead.
+static int navBar;
 
 static void set_status(const char *a, const char *b) {
   Sb s;
@@ -403,9 +406,17 @@ static void text(int x, int y, int w, int lh, const char *s, int font, int align
 
 static int header(const char *title, const char *right) {
   dsn_clear();
-  int y = 16;
+  int y = 16, tx = gutter;
+  if (navBar) {
+    // Back arrow; the reader turns a tap on it into Back, also during a download.
+    int s = titleLh < minTouch ? minTouch : titleLh, cx = gutter + 6, cy = y + titleLh / 2, a = titleLh / 3;
+    dsn_line(cx + a, cy - a, cx, cy, 3, DSN_BLACK);
+    dsn_line(cx, cy, cx + a, cy + a, 3, DSN_BLACK);
+    dsn_back_button(gutter - 12, cy - s / 2, s + 8, s);
+    tx = gutter + s;
+  }
   int rw = right ? (int)(dsn_measure_text(right, slen(right), DSN_FONT_SMALL, 0) >> 16) : 0;
-  text(gutter, y, W - 2 * gutter - rw - 8, titleLh, title, DSN_FONT_TITLE, DSN_ALIGN_LEFT, 1, 0);
+  text(tx, y, W - tx - gutter - rw - 8, titleLh, title, DSN_FONT_TITLE, DSN_ALIGN_LEFT, 1, 0);
   if (right) text(W - gutter - rw, y, rw, titleLh, right, DSN_FONT_SMALL, DSN_ALIGN_RIGHT, 1, 0);
   y += titleLh + 6;
   dsn_line(gutter, y, W - gutter, y, 1, DSN_LIGHT_GRAY);
@@ -463,6 +474,27 @@ static void action_label(int i, char *out, int cap) {
 static char seriesName[96];
 static int itemTop[MAX_ROWS + 3];  // y of each item as last drawn, for taps
 
+static int pagerHeight(void) { return navBar ? (actionHeight() + 8 < minTouch ? minTouch : actionHeight() + 8) : 0; }
+static int pagerTop;  // y of the page buttons as last drawn, 0 when none
+
+// Previous / Next buttons along the bottom; one greyed out at either end.
+static void draw_pager(void) {
+  int h = pagerHeight(), gap = 16, w = (W - 2 * gutter - gap) / 2;
+  pagerTop = H - 12 - h;
+  for (int i = 0; i < 2; i++) {
+    int x = gutter + i * (w + gap), live = i == 0 ? skip > 0 : skip + limit < total;
+    dsn_stroke(x, pagerTop, w, h, live ? DSN_BLACK : DSN_LIGHT_GRAY, live ? 2 : 1, 14, DSN_CORNERS_ALL);
+    if (live) text(x + 8, pagerTop + (h - bodyLh) / 2, w - 16, bodyLh, i == 0 ? "Previous page" : "Next page", DSN_FONT_BODY, DSN_ALIGN_CENTER, 1, 0);
+  }
+}
+
+// -1 / 1 for a tap on a live page button, else 0.
+static int pager_hit(int x, int y) {
+  if (!pagerTop || y < pagerTop - 8) return 0;
+  if (x < W / 2) return skip > 0 ? -1 : 0;
+  return skip + limit < total ? 1 : 0;
+}
+
 static void draw_list(void) {
   char right[32], label[96];
   Sb s;
@@ -478,7 +510,7 @@ static void draw_list(void) {
   for (int i = 0; i < n; i++) {
     int h = actionHeight();
     itemTop[i] = y;
-    if (sel == i) dsn_fill_round(gutter - 12, y + 2, W - 2 * gutter + 24, h - 4, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
+    if (sel == i && !navBar) dsn_fill_round(gutter - 12, y + 2, W - 2 * gutter + 24, h - 4, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
     action_label(i, label, sizeof label);
     text(gutter, y + 8, W - 2 * gutter, bodyLh, label, DSN_FONT_BODY, DSN_ALIGN_LEFT, 1, 0);
     y += h;
@@ -492,7 +524,7 @@ static void draw_list(void) {
   for (int i = 0; i < rowCount; i++, y += rh) {
     const Row *r = &rows[i];
     itemTop[n + i] = y;
-    if (sel == n + i) dsn_fill_round(gutter - 12, y + 4, W - 2 * gutter + 24, rh - 8, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
+    if (sel == n + i && !navBar) dsn_fill_round(gutter - 12, y + 4, W - 2 * gutter + 24, rh - 8, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
     const char *mark = r->onReader ? "On reader" : seq(r->status, "PREORDER") ? "Preorder" : 0;
     int mw = mark ? (int)(dsn_measure_text(mark, slen(mark), DSN_FONT_SMALL, 0) >> 16) + 12 : 0;
     text(gutter, y + 8, W - 2 * gutter - mw, bodyLh, r->title, DSN_FONT_BODY, DSN_ALIGN_LEFT, 1,
@@ -501,7 +533,9 @@ static void draw_list(void) {
     if (mark) text(W - gutter - mw + 12, y + 8, mw - 12, smallLh, mark, DSN_FONT_SMALL, DSN_ALIGN_RIGHT, 1, 0);
   }
   itemTop[n + rowCount] = y;
-  if (rowCount && skip + limit < total && sel == n + rowCount - 1)
+  pagerTop = 0;
+  if (navBar && total > limit) draw_pager();
+  if (!navBar && rowCount && skip + limit < total && sel == n + rowCount - 1)
     text(gutter, H - hintH - smallLh - 8, W - 2 * gutter, smallLh, "Down: next page", DSN_FONT_SMALL,
          DSN_ALIGN_RIGHT, 1, 0);
   const Row *cur = sel >= n && sel < n + rowCount ? &rows[sel - n] : 0;
@@ -517,7 +551,7 @@ static void draw_list(void) {
 // Rows that fit one screen below the action rows, at most MAX_ROWS.
 static int rows_per_screen(void) {
   int top = 16 + titleLh + 6 + 8 + 2 * smallLh + 4 + 2 * actionHeight();  // header with a status line
-  int n = (H - hintH - smallLh - 16 - top) / rowHeight();
+  int n = (H - hintH - smallLh - 16 - pagerHeight() - top) / rowHeight();
   return n < 1 ? 1 : n > MAX_ROWS ? MAX_ROWS : n;
 }
 
@@ -1578,7 +1612,7 @@ static int settings(void) {
     items[3] = "Back to the library";
     int y = header("Settings and account", 0) + 8, h = actionHeight();
     for (int i = 0; i < 4; i++, y += h) {
-      if (i == item) dsn_fill_round(gutter - 12, y + 2, W - 2 * gutter + 24, h - 4, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
+      if (i == item && !navBar) dsn_fill_round(gutter - 12, y + 2, W - 2 * gutter + 24, h - 4, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
       text(gutter, y + 8, W - 2 * gutter, bodyLh, items[i], DSN_FONT_BODY, DSN_ALIGN_LEFT, 1, 0);
     }
     text(gutter, y + 16, W - 2 * gutter, smallLh,
@@ -1677,6 +1711,7 @@ int main(void) {
   W = dsn_screen_width(), H = dsn_screen_height();
   hintH = info.hint_height;
   minTouch = info.min_touch, hasTouch = info.has_touch;
+  navBar = hasTouch && hintH == 0;
   gutter = W > 600 ? 28 : 16;
   titleLh = dsn_line_height(DSN_FONT_TITLE);
   bodyLh = dsn_line_height(DSN_FONT_BODY);
@@ -1707,7 +1742,9 @@ int main(void) {
   for (;;) {
     draw_list();
     int e = dsn_wait_event(), t = DSN_EV_TYPE(e), n = actions();
-    if (t == DSN_EV_TAP) {
+    if (t == DSN_EV_TAP && pager_hit(DSN_EV_X(e), DSN_EV_Y(e))) {
+      t = pager_hit(DSN_EV_X(e), DSN_EV_Y(e)) < 0 ? DSN_EV_SWIPE_DOWN : DSN_EV_SWIPE_UP;
+    } else if (t == DSN_EV_TAP) {
       int y = DSN_EV_Y(e), hit = -1;
       for (int i = 0; i < n + rowCount; i++)
         if (y >= itemTop[i] && y < itemTop[i + 1]) hit = i;
