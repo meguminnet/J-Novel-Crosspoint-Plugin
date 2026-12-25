@@ -12,6 +12,7 @@
 
 #define RESP_CAP 24576  // one HTTP response body (library page or volume)
 #define MAX_ROWS 10     // volumes per page, before the screen limits it
+#define CHECKING "Checking for new purchases\xE2\x80\xA6 Please wait."
 
 // ---------------------------------------------------------------- strings
 
@@ -954,7 +955,7 @@ static int build_cache(void) {
     sb_init(&s, line, sizeof line);
     sb_int(&s, count);
     sb_add(&s, " volumes so far");
-    busy("Reading your library", line, "This takes a while for a large library. The screen does not respond until it ends.");
+    busy("Reading your library", line, "Please wait. This takes a while for a large library, and the screen does not respond until it ends.");
     sb_init(&s, url, sizeof url);
     sb_add(&s, JNC_BASE "/app/v2/me/library?include=serie&format=json&skip=");
     sb_int(&s, count);
@@ -1877,7 +1878,7 @@ int main(void) {
   haveDestDir = dsn_fs_list(destDir, slen(destDir), resp, 4) != DSN_ERR_IO;
   if (cacheLoaded) {
     show(SERIES, 0, 2);
-    set_status("Checking for new purchases\xE2\x80\xA6", 0);
+    set_status(CHECKING, 0);
     draw_list();
     if (library_grew()) {
       status[0] = 0;
@@ -1889,7 +1890,7 @@ int main(void) {
         set_status("New purchases on J-Novel Club. Refresh library adds them.", 0);
         show(SERIES, 0, 2);
       }
-    } else if (seq(status, "Checking for new purchases\xE2\x80\xA6")) {
+    } else if (seq(status, CHECKING)) {
       status[0] = 0;
     }
   } else if (cfg.email[0] && cfg.password[0]) {
