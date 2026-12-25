@@ -294,7 +294,7 @@ static Row rows[MAX_ROWS];
 static int rowCount, skip, limit, total, sel;
 static char status[200];
 
-static int W, H, gutter, hintH, titleLh, bodyLh, smallLh;
+static int W, H, gutter, hintH, titleLh, bodyLh, smallLh, minTouch, hasTouch;
 
 static void set_status(const char *a, const char *b) {
   Sb s;
@@ -1485,21 +1485,45 @@ static void confirm_buy(int idx) {
     text(gutter, y, W - 2 * gutter, smallLh, "Spent coins can't be given back from the reader.", DSN_FONT_SMALL,
          DSN_ALIGN_LEFT, 2, 0);
     y += 2 * smallLh + 12;
-    int top = y, h = actionHeight();
-    for (int i = 0; i < items; i++, y += h) {
-      if (i == item) dsn_fill_round(gutter - 12, y + 2, W - 2 * gutter + 24, h - 4, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
-      text(gutter, y + 8, W - 2 * gutter, bodyLh, i == 0 ? (enough ? "Don't buy" : "Back") : buyLabel, DSN_FONT_BODY,
-           DSN_ALIGN_LEFT, 1, i == 1 ? DSN_TEXT_BOLD : 0);
+    // Two large buttons near the bottom, side by side when they fit, else
+    // stacked ("Back" alone without enough coins); then how to buy.
+    int bh = actionHeight() + 16;
+    if (bh < minTouch) bh = minTouch;
+    int stack = items == 2 && W < 600, gap = 16;
+    int bw = items == 2 && !stack ? (W - 2 * gutter - gap) / 2 : W - 2 * gutter;
+    int by = H - hintH - 16 - smallLh - 12 - (stack ? 2 * bh + gap : bh);
+    if (by < y) by = y;
+    for (int i = 0; i < items; i++) {
+      int bx = stack ? gutter : gutter + i * (bw + gap), byi = stack ? by + i * (bh + gap) : by;
+      // Selected: black with white text. On a touch-only reader nothing is
+      // selected until Buy is tapped once.
+      int on = i == item && (!hasTouch || item == 1 || hintH > 0);
+      if (on) dsn_fill_round(bx, byi, bw, bh, DSN_BLACK, 14, DSN_CORNERS_ALL);
+      else dsn_stroke(bx, byi, bw, bh, DSN_BLACK, i == 1 ? 3 : 1, 14, DSN_CORNERS_ALL);
+      text(bx + 8, byi + (bh - bodyLh) / 2, bw - 16, bodyLh, i == 0 ? (enough ? "Don't buy" : "Back") : buyLabel,
+           DSN_FONT_BODY, DSN_ALIGN_CENTER, 1, (i == 1 ? DSN_TEXT_BOLD : 0) | (on ? DSN_TEXT_INVERTED : 0));
+    }
+    if (stack) by += bh + gap;  // the line below goes under the second button
+    if (enough) {
+      const char *how = !hasTouch     ? "Press Down, then Confirm, to buy."
+                        : item == 1   ? "Tap Buy again, or hold it, to spend the coins."
+                                      : "Tap Buy twice, or hold it, to buy.";
+      text(gutter, by + bh + 12, W - 2 * gutter, smallLh, how, DSN_FONT_SMALL, DSN_ALIGN_CENTER, 1, 0);
     }
     hints("Back", "Select");
     dsn_refresh();
 
     int e = dsn_wait_event(), t = DSN_EV_TYPE(e);
-    if (t == DSN_EV_TAP) {
-      int y0 = DSN_EV_Y(e);
-      if (y0 < top || y0 >= top + items * h) continue;
-      int hit = (y0 - top) / h;
-      if (hit == 1 && item != 1) {
+    if (t == DSN_EV_TAP || t == DSN_EV_LONG_PRESS) {
+      int x0 = DSN_EV_X(e), y0 = DSN_EV_Y(e), hit = -1;
+      int top = stack ? by - bh - gap : by;  // by was moved under the second button
+      for (int i = 0; i < items; i++) {
+        int bx = stack ? gutter : gutter + i * (bw + gap), byi = stack ? top + i * (bh + gap) : top;
+        if (x0 >= bx - 8 && x0 < bx + bw + 8 && y0 >= byi - 8 && y0 < byi + bh + 8) hit = i;
+      }
+      if (hit < 0) continue;
+      // A tap on Buy only selects it; a second tap, or holding it, buys.
+      if (hit == 1 && t == DSN_EV_TAP && item != 1) {
         item = 1;
         continue;
       }
@@ -1507,8 +1531,8 @@ static void confirm_buy(int idx) {
       t = DSN_EV_CONFIRM;
     }
     if (t == DSN_EV_BACK) return;
-    if (t == DSN_EV_PREV && item > 0) item--;
-    else if (t == DSN_EV_NEXT && item < items - 1) item++;
+    if ((t == DSN_EV_PREV || t == DSN_EV_SWIPE_RIGHT) && item > 0) item--;
+    else if ((t == DSN_EV_NEXT || t == DSN_EV_SWIPE_LEFT) && item < items - 1) item++;
     else if (t == DSN_EV_CONFIRM) {
       if (item == 1) purchase(idx);
       return;
@@ -1652,6 +1676,7 @@ int main(void) {
   dsn_device(&info, sizeof info);
   W = dsn_screen_width(), H = dsn_screen_height();
   hintH = info.hint_height;
+  minTouch = info.min_touch, hasTouch = info.has_touch;
   gutter = W > 600 ? 28 : 16;
   titleLh = dsn_line_height(DSN_FONT_TITLE);
   bodyLh = dsn_line_height(DSN_FONT_BODY);

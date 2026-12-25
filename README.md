@@ -105,9 +105,11 @@ Only when **Buy volumes with coins on the reader** is ticked on the web page.
    not in your library. Volumes not released yet are marked **Preorder**, with
    their release date.
 3. Press Confirm on a volume. The app shows its price, your coins, and what
-   is left after buying. **Don't buy** is selected first, so pressing Confirm
-   again buys nothing. To buy, press Down to **Buy for N coins**, then Confirm.
-   On a touch screen, the first tap on **Buy for N coins** only selects it.
+   is left after buying, with two large buttons: **Don't buy** and **Buy for N
+   coins**. With buttons, **Don't buy** is selected first, so pressing Confirm
+   again buys nothing; to buy, press Down to **Buy for N coins**, then
+   Confirm. On a touch screen, tap **Don't buy** to leave; tap **Buy for N
+   coins** twice, or hold it, to buy (one tap only selects it).
 4. A bought volume downloads right away (a preorder downloads once it is
    out). It appears in the series' list the next time the app starts, or after
    **Refresh library**.

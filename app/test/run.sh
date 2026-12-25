@@ -20,8 +20,14 @@ run() {
 }
 # again <keys>: run the app once more on the same card and server.
 again() {
-  printf '%b' "$1" | DESSEN_HINTS=1 DESSEN_FS_ROOT="$WORK/fs" DESSEN_NET_ROOT="$WORK/net" "$RUNNER" "$APP" \
-    >"$WORK/out" 2>"$WORK/err"
+  # TOUCH=1: a touch-only reader in portrait, with no button hints.
+  if [ -n "${TOUCH:-}" ]; then
+    printf '%b' "$1" | DESSEN_BOARD=touch DESSEN_SCREEN=480x800 DESSEN_FS_ROOT="$WORK/fs" DESSEN_NET_ROOT="$WORK/net" \
+      "$RUNNER" "$APP" >"$WORK/out" 2>"$WORK/err"
+  else
+    printf '%b' "$1" | DESSEN_HINTS=1 DESSEN_FS_ROOT="$WORK/fs" DESSEN_NET_ROOT="$WORK/net" "$RUNNER" "$APP" \
+      >"$WORK/out" 2>"$WORK/err"
+  fi
 }
 expect() {  # expect <text the screen trace must contain>
   if ! grep -qF -- "$1" "$WORK/out"; then echo "FAIL [$CASE] screen lacks: $1"; fails=$((fails + 1)); fi
@@ -178,6 +184,29 @@ expect_no_file "$B1"
 BUY=1 run "buy and download" "cccnc"
 expect "Bought. Saved to /J-Novel Club."
 expect_file "$B1"
+
+expect "Press Down, then Confirm, to buy."
+
+# Touch: the buttons stack on a narrow screen. Don't buy at y=638, Buy at y=720.
+TOUCH=1 BUY=1 run "touch: one tap on Buy only selects it" "ccct240,720;"
+expect "Tap Buy again, or hold it, to spend the coins."
+expect_no_file "$B1"
+
+TOUCH=1 BUY=1 run "touch: a second tap buys" "ccct240,720;t240,720;"
+expect "Bought. Saved to /J-Novel Club."
+expect_file "$B1"
+
+TOUCH=1 BUY=1 run "touch: holding Buy buys" "cccT240,720;"
+expect "Bought. Saved to /J-Novel Club."
+expect_file "$B1"
+
+TOUCH=1 BUY=1 run "touch: Don't buy leaves" "ccct240,638;"
+expect "Tap Buy twice, or hold it, to buy."
+expect "Ascendance of a Bookworm: Part 1 Volume 6"
+expect_no_file "$B1"
+
+TOUCH=1 BUY=1 run "touch: a tap beside the buttons does nothing" "ccct240,500;t240,500;"
+expect_no_file "$B1"
 
 BUY=1 JNC_COINS=100 run "not enough coins" "cccnc"
 expect "not enough. Coins can be bought on j-novel.club."
