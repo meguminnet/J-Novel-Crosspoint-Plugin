@@ -1752,6 +1752,23 @@ static int library_grew(void) {
   return jidx(body, bodyLen, jkey(body, bodyLen, 0, "books", 5), 0) >= 0;
 }
 
+// "Later" is asked once per library read: later.dat holds that read's time.
+static int later_chosen(void) {
+  char path[128];
+  unsigned char b[4];
+  app_path(path, sizeof path, "later.dat");
+  return builtAt && dsn_fs_read(path, slen(path), b, 4) == 4 && rd32(b) == builtAt;
+}
+
+static void save_later(void) {
+  char path[128];
+  unsigned char b[4];
+  if (later_chosen()) return;
+  wr32(b, builtAt);
+  app_path(path, sizeof path, "later.dat");
+  dsn_fs_write(path, slen(path), b, 4);
+}
+
 // New purchases were found at start: read the library now or later.
 static int ask_update(void) {
   int item = 1;
@@ -1786,7 +1803,12 @@ static int ask_update(void) {
 static void refresh_library(void) {
   status[0] = 0;
   libraryStale = 0;
-  if (build_cache()) show(SERIES, 0, 2);
+  if (build_cache()) {
+    char path[128];
+    app_path(path, sizeof path, "later.dat");
+    dsn_fs_delete(path, slen(path));
+    show(SERIES, 0, 2);
+  }
   else show(mode, skip, sel);
 }
 
@@ -1814,9 +1836,10 @@ int main(void) {
     draw_list();
     if (library_grew()) {
       status[0] = 0;
-      if (ask_update()) {
+      if (!later_chosen() && ask_update()) {
         refresh_library();
       } else {
+        save_later();
         libraryStale = 1;
         set_status("New purchases on J-Novel Club. Refresh library adds them.", 0);
         show(SERIES, 0, 2);

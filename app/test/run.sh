@@ -88,9 +88,14 @@ again "pc"
 expect "New purchases on J-Novel Club. Refresh library adds them."
 expect "New purchases to add"
 grep -q "26 volumes in 7 series." "$WORK/out" && { echo "FAIL [$CASE] library read without asking"; fails=$((fails + 1)); }
-again "pc"
+expect_file "app/later.dat"
 again "b"
 expect "New purchases to add"
+grep -q "You bought volumes since" "$WORK/out" && { echo "FAIL [$CASE] asked again after Later"; fails=$((fails + 1)); }
+again "pcb"
+expect "26 volumes in 7 series."
+again "b"
+grep -q "New purchases to add" "$WORK/out" && { echo "FAIL [$CASE] still marked after a refresh"; fails=$((fails + 1)); }
 
 # The list's status sits at the bottom: the buttons stay put while it changes.
 run "status line at the bottom" "b"

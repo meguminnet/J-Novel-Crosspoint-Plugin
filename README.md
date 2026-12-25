@@ -90,7 +90,8 @@ and password can only be set from the browser.
    message shows at the bottom of the screen). If there are any, it asks
    whether to read the library again now (**Update now**) or **Later**, since
    a large library takes a while. After **Later**, **Refresh library** says
-   "New purchases to add", and the next start asks again. **Refresh library**
+   "New purchases to add" and later starts don't ask again until the library
+   has been read. **Refresh library**
    (it shows when the list was last read) also reads the library by hand,
    for example to update preorders that have since been released.
 6. Press Confirm on a volume to download it to `/J-Novel Club/`. The app picks
