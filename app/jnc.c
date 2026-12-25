@@ -881,7 +881,10 @@ static void fill_rec(Rec *r, int b) {
   for (int i = 0; i < REC_SIZE; i++) ((char *)r)[i] = 0;
   jstr(body, bodyLen, jpath(body, bodyLen, b, "volume.id"), r->id, sizeof r->id);
   jstr(body, bodyLen, jpath(body, bodyLen, b, "volume.title"), r->title, sizeof r->title);
-  jstr(body, bodyLen, jpath(body, bodyLen, b, "volume.shortTitle"), r->sub, sizeof r->sub);
+  // sub: the release date (YYYY-MM-DD) when J-Novel Club gives one, else the short title.
+  char date[32];
+  if (jstr(body, bodyLen, jpath(body, bodyLen, b, "volume.publishing"), date, sizeof date) >= 10) scopy(r->sub, sizeof r->sub, date, 10);
+  else jstr(body, bodyLen, jpath(body, bodyLen, b, "volume.shortTitle"), r->sub, sizeof r->sub);
   jstr(body, bodyLen, jkey(body, bodyLen, b, "purchased", 9), r->purchased, sizeof r->purchased);
   jstr(body, bodyLen, jkey(body, bodyLen, b, "status", 6), tmp, sizeof tmp);
   if (seq(tmp, "PREORDER")) r->flags |= REC_PREORDER;
@@ -1080,6 +1083,33 @@ static int build_cache(void) {
 }
 
 static void load_buy_rows(void);
+static void today(char out[12]);
+
+static int is_date(const char *s) {
+  for (int i = 0; i < 10; i++)
+    if (i == 4 || i == 7 ? s[i] != '-' : s[i] < '0' || s[i] > '9') return 0;
+  return s[10] == 0;
+}
+
+// A volume row's second line: its release date, or the short title when it
+// says more than the row's title (caches read before dates were kept).
+static void volume_sub(Row *row, const Rec *r) {
+  Sb s;
+  sb_init(&s, row->sub, sizeof row->sub);
+  if (is_date(r->sub)) {
+    char now[12];
+    today(now);
+    int later = 0;
+    for (int i = 0; now[0] && i < 10 && !later; i++) {
+      if (r->sub[i] > now[i]) later = 1;
+      else if (r->sub[i] < now[i]) break;
+    }
+    sb_add(&s, later ? "Out " : "Released ");
+    sb_add(&s, r->sub);
+  } else if (!seq(r->sub, short_title(r->title))) {
+    sb_add(&s, r->sub);
+  }
+}
 
 // Fills rows[] for the current screen from the cache.
 static void load_rows(void) {
@@ -1116,11 +1146,11 @@ static void load_rows(void) {
     int rec = order_at(first + i);
     if (rec < 0 || !read_rec(rec, &r)) break;
     Row *row = &rows[rowCount++];
+    if (i == skip || !seriesName[0]) scopy(seriesName, sizeof seriesName, r.series, slen(r.series));
     scopy(row->id, sizeof row->id, r.id, slen(r.id));
     scopy(row->title, sizeof row->title, r.title, slen(r.title));
-    scopy(row->sub, sizeof row->sub, r.sub, slen(r.sub));
+    volume_sub(row, &r);
     scopy(row->status, sizeof row->status, r.flags & REC_PREORDER ? "PREORDER" : "", r.flags & REC_PREORDER ? 8 : 0);
-    if (i == 0 || !seriesName[0]) scopy(seriesName, sizeof seriesName, r.series, slen(r.series));
   }
   mark_on_reader();
 }

@@ -60,6 +60,9 @@ expect "1 volume"
 
 run "volumes of a series, in order" "c"
 expect " Volume 1"
+expect "Released 2021-03-01"
+expect "Out 2099-06-01"
+expect "Short 2"
 expect "On reader"
 expect "Preorder"
 grep "^text [0-9]*,[0-9]* Volume [0-9]$" "$WORK/out" | tail -4 | grep -o "Volume [0-9]" | tr '\n' ' ' |

@@ -80,7 +80,8 @@ and password can only be set from the browser.
    volumes it has read so far and does not respond until it ends. Up to 1,700
    volumes are kept.
 4. Your library is listed by series, A to Z, with the number of volumes in
-   each. Press Confirm on a series to see its volumes in order; Back returns to
+   each. Press Confirm on a series to see its volumes in order, each with its
+   release date (after a **Refresh library**, for lists read by older versions); Back returns to
    the series list. **Settings** and **Refresh library** are the two buttons
    above the list. Press Down on the last row (or swipe up) for the next page,
    Up on the first row (or swipe down) for the previous one. On a touch reader

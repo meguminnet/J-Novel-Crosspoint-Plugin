@@ -44,6 +44,7 @@ for i in range(count):
         serie = {"title": "Héros “Quoted”"}
     book = {
         "volume": {"id": f"vol{i:02d}", "title": title, "shortTitle": f"Short {i}",
+                   **({} if i == 2 else {"publishing": "2099-06-01T00:00:00Z" if i == 3 else f"2021-03-{i % 28 + 1:02d}T00:00:00Z"}),
                    "description": "x" * (5000 if os.environ.get("BIG_BOOKS") else 400), "number": num},
         "serie": serie,
         "status": "PREORDER" if i == 3 else "OWNED",
