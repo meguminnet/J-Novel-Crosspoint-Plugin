@@ -1,8 +1,7 @@
 // J-Novel Club for CrossPoint, as a dessen app (app.bin).
 //
-// Firmware with dessen runs this instead of device.json; other firmware ignores
-// app.bin and keeps using device.json. Both share config.json (written by the
-// web card in plugin.js, or by this app's own sign-in) and token.json.
+// Settings live in config.json, written by the web card (plugin.js) or by this
+// app's own sign-in. The J-Novel Club token is kept in token.json.
 //
 // No libc: everything below is freestanding C on top of the dsn_* calls.
 #include "dessen.h"
@@ -263,7 +262,6 @@ static int jbool(const char *s, int n, int i) {
 typedef struct {
   char email[128], password[128];
   char server[160], optimizer_key[96], use_server[4];
-  char api_base[160], server_key[96];
   char buy_with_coins[4];  // "on": volumes may be bought with coins (set on the web page)
 } Config;
 
@@ -307,7 +305,7 @@ static void set_status(const char *a, const char *b) {
   if (b) sb_add(&s, b);
 }
 
-static int viaServer(void) { return cfg.api_base[0] && !seq(cfg.api_base, JNC_BASE); }
+static int viaServer(void) { return seq(cfg.use_server, "on") && cfg.server[0]; }
 static int buyOn(void) { return seq(cfg.buy_with_coins, "on"); }
 
 // ---------------------------------------------------------------- files
@@ -327,8 +325,8 @@ static void load_config(void) {
     const char *key;
     char *dst;
     int cap;
-  } fields[] = {CFG_FIELD(email),     CFG_FIELD(password), CFG_FIELD(server),    CFG_FIELD(optimizer_key),
-                CFG_FIELD(use_server), CFG_FIELD(api_base), CFG_FIELD(server_key), CFG_FIELD(buy_with_coins)};
+  } fields[] = {CFG_FIELD(email),         CFG_FIELD(password),   CFG_FIELD(server),
+                CFG_FIELD(optimizer_key), CFG_FIELD(use_server), CFG_FIELD(buy_with_coins)};
   char path[128];
   app_path(path, sizeof path, "config.json");
   int n = dsn_fs_read(path, slen(path), resp, RESP_CAP);
@@ -337,26 +335,17 @@ static void load_config(void) {
     fields[f].dst[0] = 0;
     if (n > 0) jstr(s, n, jkey(s, n, 0, fields[f].key, slen(fields[f].key)), fields[f].dst, fields[f].cap);
   }
-  // Settings saved before api_base existed: derive it the way plugin.js does.
-  if (!cfg.api_base[0]) {
-    int on = seq(cfg.use_server, "on") || (!cfg.use_server[0] && cfg.server[0]);
-    scopy(cfg.api_base, sizeof cfg.api_base, on && cfg.server[0] ? cfg.server : JNC_BASE,
-          slen(on && cfg.server[0] ? cfg.server : JNC_BASE));
-    if (on) scopy(cfg.server_key, sizeof cfg.server_key, cfg.optimizer_key, slen(cfg.optimizer_key));
-  }
 }
 
 static int save_config(void) {
   char path[128];
   Sb s;
   sb_init(&s, (char *)resp, RESP_CAP);
-  const char *keys[] = {"email",      "password", "server",     "optimizer_key",
-                        "use_server", "api_base", "server_key", "buy_with_coins"};
-  const char *vals[] = {cfg.email,      cfg.password, cfg.server, cfg.optimizer_key,
-                        cfg.use_server[0] ? cfg.use_server : "off", cfg.api_base, cfg.server_key,
+  const char *keys[] = {"email", "password", "server", "optimizer_key", "use_server", "buy_with_coins"};
+  const char *vals[] = {cfg.email,         cfg.password, cfg.server, cfg.optimizer_key, viaServer() ? "on" : "off",
                         buyOn() ? "on" : "off"};
   sb_add(&s, "{");
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 6; i++) {
     sb_add(&s, i ? ",\"" : "\"");
     sb_add(&s, keys[i]);
     sb_add(&s, "\":\"");
@@ -617,7 +606,7 @@ static int http(const char *method, const char *url, int auth, int optimizer, co
   sb_add(&s, url);
   sb_add(&s, "\nAccept: application/json\n");
   if (auth && token[0]) sb_add(&s, "Authorization: Bearer "), sb_add(&s, token), sb_add(&s, "\n");
-  if (optimizer && cfg.server_key[0]) sb_add(&s, "X-Optimizer-Key: "), sb_add(&s, cfg.server_key), sb_add(&s, "\n");
+  if (optimizer && cfg.optimizer_key[0]) sb_add(&s, "X-Optimizer-Key: "), sb_add(&s, cfg.optimizer_key), sb_add(&s, "\n");
   if (payload) sb_add(&s, "Content-Type: application/json\n");
   if (s.overflow) return DSN_ERR_INVALID;
   int n = dsn_net_request(head, s.n, payload ? payload : "", payload ? slen(payload) : 0, resp, RESP_CAP);
@@ -1206,7 +1195,7 @@ static void download(Row *row) {
 
   int server = viaServer(), fellBack = 0, r;
   for (;;) {
-    const char *base = server ? cfg.api_base : JNC_BASE;
+    const char *base = server ? cfg.server : JNC_BASE;
     sb_init(&s, url, sizeof url);
     sb_add(&s, base);
     sb_add(&s, "/app/v2/me/library/volume/");
@@ -1685,10 +1674,6 @@ static int ask(const char *prompt, char *out, int cap) {
 
 static void apply_optimizer(int on) {
   scopy(cfg.use_server, sizeof cfg.use_server, on ? "on" : "off", on ? 2 : 3);
-  const char *base = on ? cfg.server : JNC_BASE;
-  scopy(cfg.api_base, sizeof cfg.api_base, base, slen(base));
-  const char *key = on ? cfg.optimizer_key : "";
-  scopy(cfg.server_key, sizeof cfg.server_key, key, slen(key));
 }
 
 // Returns 1 when the library should be reloaded.

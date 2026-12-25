@@ -75,7 +75,7 @@ write(os.path.join(JNC, "me?format=json"), json.dumps({"coins": 1598}))
 
 write(os.path.join(fs, "app", "config.json"), json.dumps({
     "email": "reader@example.com", "password": "pw", "server": "", "optimizer_key": "", "use_server": "off",
-    "api_base": "https://labs.j-novel.club", "server_key": "", "buy_with_coins": "on"}))
+    "buy_with_coins": "on"}))
 os.makedirs(os.path.join(fs, "J-Novel Club"), exist_ok=True)
 for b in books:
     if b["volume"]["number"] <= 2 and "Arifureta" in b["volume"]["title"]:

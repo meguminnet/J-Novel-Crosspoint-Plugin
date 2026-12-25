@@ -105,10 +105,9 @@ for num in (2, 6, 7):
 write(os.path.join(JNC, "me?format=json"), json.dumps({"id": "u1", "coins": int(os.environ.get("JNC_COINS", "1000"))}))
 
 cfg = {"email": "me@example.com", "password": "pw", "server": "", "optimizer_key": "",
-       "use_server": "off", "api_base": "https://labs.j-novel.club", "server_key": ""}
+       "use_server": "off"}
 if optimizer:  # an optimizer that is down: downloads must fall back to J-Novel Club
-    cfg.update(server="https://opt.test", optimizer_key="k", use_server="on", api_base="https://opt.test",
-               server_key="k")
+    cfg.update(server="https://opt.test", optimizer_key="k", use_server="on")
 if os.environ.get("BUY"):
     cfg["buy_with_coins"] = "on"
 write(os.path.join(fs, "app", "config.json"), json.dumps(cfg))

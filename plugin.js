@@ -17,18 +17,19 @@ CrossPoint.registerPlugin(async (container, api) => {
   const CONFIG_PATH = api.dir + '/config.json';
   const LOGIN_URL = 'https://labs.j-novel.club/app/v2/auth/login?format=json';
   const ME_URL = 'https://labs.j-novel.club/app/v2/me?format=json';
-  // The reader app downloads from {cfg.api_base}/app/v2/me/library/volume/{id}:
-  // J-Novel Club itself, or the optimizer server, which answers that same
+  // Downloads start at {base}/app/v2/me/library/volume/{id}, where base is
+  // J-Novel Club itself or the optimizer server, which answers that same
   // request with a link to the optimized EPUB.
   const JNC_BASE = 'https://labs.j-novel.club';
   const LIBRARY_URL = JNC_BASE + '/app/v2/me/library?include=serie&format=json';
-  // The library answer can be far over the relay's 32 KB cap, so the device
+  // The library answer can be far over the relay's 32 KB cap, so the reader
   // downloads it to this file and the page reads it back (then deletes it).
   const LIBRARY_TMP = api.dir + '/library.json';
-  // Page-only preferences (hidden series, sort). Kept out of config.json,
-  // which the firmware reads as a flat {cfg.KEY} map.
+  // Page-only preferences (hidden series, sort), kept out of config.json,
+  // which the reader app reads as a flat map of strings.
   const PREFS_PATH = api.dir + '/library-prefs.json';
   const DEST_DIR = '/J-Novel Club';
+  const LIB_HELP = 'Browse your library by series, search it, and send several volumes to the reader at once.';
 
   container.innerHTML =
     '<h2>J-Novel Club</h2>' +
@@ -64,7 +65,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     'don\'t own and buys one with your J-Novel Coins after you confirm on the reader. ' +
     'Anyone holding the reader could then spend your coins. Coins can only be bought on j-novel.club.</p>' +
     '<h3 style="margin:0.8em 0 0.2em">Library</h3>' +
-    '<p id="jn-lib-status" style="color:#666">The reader pages through your library 10 volumes at a time, newest first. Here you can browse by series, search and send several volumes at once.</p>' +
+    '<p id="jn-lib-status" style="color:#666">' + LIB_HELP + '</p>' +
     '<div class="setting-row">' +
     '<button type="button" class="btn-small btn-add" id="jn-lib-load">Load library</button>' +
     '</div>' +
@@ -94,20 +95,16 @@ CrossPoint.registerPlugin(async (container, api) => {
   //   server, optimizer_key  the optimizer's URL and password, kept even while
   //                          the optimizer is turned off
   //   use_server             "on" / "off"
-  //   api_base, server_key   what the reader app actually uses: the optimizer and its
-  //                          password when it is in use, else J-Novel Club and "".
-  //                          server_key is emptied when off so the optimizer
-  //                          password is never sent to J-Novel Club.
   //   buy_with_coins         "on" / "off": the reader app may spend coins
-  function deviceKeys(server, optimizerKey, use) {
-    return use === 'on' && server
-      ? { server_key: optimizerKey, api_base: server }
-      : { server_key: '', api_base: JNC_BASE };
-  }
+  // The optimizer password is only ever sent to the optimizer.
 
   // True when downloads go through the optimizer.
   function viaServer(cfg) {
-    return cfg.api_base !== JNC_BASE;
+    return cfg.use_server === 'on' && !!cfg.server;
+  }
+
+  function apiBase(cfg) {
+    return viaServer(cfg) ? cfg.server : JNC_BASE;
   }
 
   function currentConfig() {
@@ -125,19 +122,7 @@ CrossPoint.registerPlugin(async (container, api) => {
       throw new Error('optimizer password is required while the optimizer is in use');
     }
     const buy = el('jn-buy').checked ? 'on' : 'off';
-    return Object.assign({ email, password, server, optimizer_key: optimizerKey, use_server: use, buy_with_coins: buy },
-      deviceKeys(server, optimizerKey, use));
-  }
-
-  // Settings from older versions: 1.3 kept the optimizer password only in
-  // server_key and had no on/off switch (a server URL meant "in use").
-  function upgradeConfig(cfg) {
-    const server = cfg.server || '';
-    const optimizerKey = cfg.optimizer_key !== undefined ? cfg.optimizer_key : (cfg.server_key || '');
-    const use = cfg.use_server === 'on' || cfg.use_server === 'off' ? cfg.use_server : (server ? 'on' : 'off');
-    const buy = cfg.buy_with_coins === 'on' ? 'on' : 'off';
-    return Object.assign({}, cfg, { server, optimizer_key: optimizerKey, use_server: use, buy_with_coins: buy },
-      deviceKeys(server, optimizerKey, use));
+    return { email, password, server, optimizer_key: optimizerKey, use_server: use, buy_with_coins: buy };
   }
 
   function modeText(cfg) {
@@ -187,7 +172,7 @@ CrossPoint.registerPlugin(async (container, api) => {
   let token = null;     // J-Novel Club token for this page visit
   let tokenFor = '';    // the email + password it was issued for
 
-  // Same login the device performs, via the relay. Returns the token.
+  // Same login the reader app performs, via the relay. Returns the token.
   async function signIn(cfg) {
     const r = await api.relay('POST', LOGIN_URL,
       { 'Accept': 'application/json', 'Content-Type': 'application/json' },
@@ -273,7 +258,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     let r;
     try {
       r = await api.relay('GET', cfg.server + '/auth',
-        { 'Accept': 'application/json', 'X-Optimizer-Key': cfg.server_key }, '');
+        { 'Accept': 'application/json', 'X-Optimizer-Key': cfg.optimizer_key }, '');
     } catch (e) {
       return 'Optimizer unreachable: ' + e.message;
     }
@@ -303,7 +288,7 @@ CrossPoint.registerPlugin(async (container, api) => {
       selected.clear();
       el('jn-lib-tools').style.display = 'none';
       el('jn-lib-load').textContent = 'Load library';
-      libStatus('The reader pages through your library 10 volumes at a time, newest first. Here you can browse by series, search and send several volumes at once.');
+      libStatus(LIB_HELP);
       status('Configuration cleared.');
     } catch (e) {
       status('Error: ' + e.message);
@@ -392,7 +377,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     }
   }
 
-  // One library request, downloaded to SD by the device and read back here.
+  // One library request, downloaded to SD by the reader and read back here.
   async function fetchLibraryPage(url, cfg) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const t = await ensureToken(cfg, attempt > 0);
@@ -475,13 +460,13 @@ CrossPoint.registerPlugin(async (container, api) => {
   // --- library: sending to the reader -------------------------------------------
 
   // The volume's downloads, from J-Novel Club or the optimizer (same request
-  // and answer shape as the device's download hop).
+  // and answer shape as the reader app's download).
   async function volumeDownloads(book, cfg) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const t = await ensureToken(cfg, attempt > 0);
       const headers = { 'Accept': 'application/json', 'Authorization': 'Bearer ' + t };
-      if (viaServer(cfg)) headers['X-Optimizer-Key'] = cfg.server_key;
-      const r = await api.relay('GET', cfg.api_base + '/app/v2/me/library/volume/' +
+      if (viaServer(cfg)) headers['X-Optimizer-Key'] = cfg.optimizer_key;
+      const r = await api.relay('GET', apiBase(cfg) + '/app/v2/me/library/volume/' +
         encodeURIComponent(book.id) + '?include=serie&format=json', headers, '');
       let body = null;
       try { body = JSON.parse(r.body); } catch (e) {}
@@ -506,7 +491,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     throw new Error('J-Novel Club refused the sign-in token');
   }
 
-  // Unlike the device, pick the EPUB by type: the list can start with a PDF.
+  // Pick the EPUB by type: the list can start with a PDF.
   function pickEpub(downloads) {
     const list = downloads.filter((d) => d && typeof d === 'object');
     const epub = list.find((d) => String(d.type || '').toUpperCase() === 'EPUB' && d.link);
@@ -548,7 +533,7 @@ CrossPoint.registerPlugin(async (container, api) => {
 
   async function sendBook(book, cfg) {
     const link = pickEpub(await volumeDownloads(book, cfg));
-    let url = new URL(link, cfg.api_base + '/').toString();
+    let url = new URL(link, apiBase(cfg) + '/').toString();
     // Optimizer links never redirect, and a HEAD there would start the
     // optimization inside the relay call; only J-Novel Club links are resolved.
     if (!viaServer(cfg)) url = await resolveUrl(url);
@@ -763,32 +748,17 @@ CrossPoint.registerPlugin(async (container, api) => {
 
   const existing = await loadConfig();
   if (existing && existing.email) {
-    const cfg = upgradeConfig(existing);
+    const cfg = existing;
     el('jn-email').value = cfg.email;
     el('jn-pass').value = cfg.password || '';
-    el('jn-server').value = cfg.server;
-    el('jn-key').value = cfg.optimizer_key;
+    el('jn-server').value = cfg.server || '';
+    el('jn-key').value = cfg.optimizer_key || '';
     el('jn-use').checked = cfg.use_server === 'on';
     el('jn-buy').checked = cfg.buy_with_coins === 'on';
     clearBtn.style.display = '';
-    // Settings saved by an older version lack keys this version uses; write
-    // them so on-device downloads keep working.
-    const outdated = ['server', 'optimizer_key', 'use_server', 'server_key', 'api_base']
-      .some((k) => cfg[k] !== existing[k]);
-    let saved = !outdated;
-    if (outdated) {
-      try {
-        await writeConfig(cfg);
-        saved = true;
-      } catch (e) {}
-    }
-    if (cfg.use_server === 'on' && cfg.server && !cfg.optimizer_key) {
+    if (viaServer(cfg) && !cfg.optimizer_key) {
       status('Add the optimizer password and Save (or untick "Use the optimizer server"): ' +
         'the server refuses downloads without it.');
-    } else if (!saved) {
-      status('Press Save once: settings from an older version need updating.');
-    } else if (outdated) {
-      status('Settings updated for this version. Downloads come ' + modeText(cfg));
     } else {
       status('Configured: downloads come ' + modeText(cfg) + ' The reader lists your library; load it here to browse by series.');
     }

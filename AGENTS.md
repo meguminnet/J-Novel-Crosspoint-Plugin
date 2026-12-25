@@ -64,7 +64,7 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
   HTTP status. The runner ignores the method, so POST fixtures are plain files.
 - App memory: 96 KB (`APP_MEM`) including an 8 KB stack. Check
   `riscv32-esp-elf-size app/build/jnc.elf` after adding buffers (about 72 KB
-  used at v1.6.9).
+  used at 2.0.0).
 
 ## CI and releases
 
@@ -80,7 +80,7 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
 
 - Changes go to a work branch cut from `main`; the owner (GitHub
   `meguminnet`) merges into `main` themself. Don't push to `main`.
-- Bump `manifest.json`'s patch version with each user-visible change.
+- Don't bump `manifest.json`'s version on your own: the owner says when.
 - Update `README.md` when behaviour a reader sees changes, and redraw the
   screenshots if a screen in them changed.
 - Nothing here is verified on hardware unless the owner says so; say what was
@@ -148,11 +148,13 @@ owned), plus modal loops: `settings()`, `confirm_buy()`, `ask_update()`, and
 ### Other files
 
 `config.json` (flat string map, shared with the web card): `email`,
-`password`, `server`, `optimizer_key`, `use_server` (`on`/`off`), `api_base`,
-`server_key`, `buy_with_coins` (`on`/`off`). `api_base` and `server_key` are
-what the app uses: the optimizer and its password when in use, else J-Novel
-Club and `""` (the optimizer password never goes to J-Novel Club). The app's
+`password`, `server`, `optimizer_key`, `use_server` (`on`/`off`),
+`buy_with_coins` (`on`/`off`). Downloads go through the optimizer only when
+`use_server` is `on` and `server` is set; the optimizer password is sent only
+to the optimizer (`X-Optimizer-Key`), never to J-Novel Club. The app's
 `save_config()` must write every key, or a sign-in on the reader drops one.
+Since 2.0.0 there is no migration of settings from the pre-dessen plugin
+(`api_base`/`server_key` from 1.x are ignored and dropped on the next save).
 `token.json`: `{"id": "<bearer token>"}`. `series.json`: temporary, during the
 buy list. `library-prefs.json`: web page only.
 
