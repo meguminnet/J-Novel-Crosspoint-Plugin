@@ -187,6 +187,12 @@ novels 799 coins since October 2025 (1 coin = US$0.01).
 - `dsn_net_request` head: `"METHOD url\nHeader: value\n"`; response buffer
   starts with u16 status and u16 header length.
 - No progress or folder creation for apps; downloads block the screen.
+- Back (or a tap in the `dsn_back_button` rect, or Home) stops `dsn_fetch_to_sd`:
+  it returns `DSN_ERR_CANCELLED`, the firmware deletes its `<dest>.part`, and an
+  existing `<dest>` is untouched. The reader then also gives the app that Back
+  as an event; `wait_event()` drops it (`dropBack`) so the screen stays.
+  `dsn_net_request` (library, buying) can't be stopped. Desktop runner: a
+  `<fixture>.stall` file makes a download hang until Back.
 
 ## Open issues and ideas
 

@@ -418,17 +418,36 @@ static int header(const char *title, const char *right) {
   return y;
 }
 
-// A full-screen message, drawn before a call that blocks the screen.
-static void busy(const char *title, const char *line1, const char *line2) {
+// The reader also hands the app the Back that stopped a download; it must not
+// leave the screen too.
+static int dropBack;
+
+static int wait_event(void) {
+  for (;;) {
+    int e = dsn_wait_event();
+    if (dropBack && DSN_EV_TYPE(e) == DSN_EV_BACK) {
+      dropBack = 0;
+      continue;
+    }
+    dropBack = 0;
+    return e;
+  }
+}
+
+// A full-screen message, drawn before a call that blocks the screen. `back`
+// labels the Back button when it stops the call (only downloads can be stopped).
+static void busy_back(const char *title, const char *line1, const char *line2, const char *back) {
   char saved = status[0];
   status[0] = 0;
   int y = header(title, 0) + 24;
   status[0] = saved;
   text(gutter, y, W - 2 * gutter, bodyLh, line1, DSN_FONT_BODY, DSN_ALIGN_LEFT, 4, 0);
   if (line2) text(gutter, y + 4 * bodyLh + 12, W - 2 * gutter, smallLh, line2, DSN_FONT_SMALL, DSN_ALIGN_LEFT, 3, 0);
-  hints("", "");
+  hints(back, "");
   dsn_refresh();
 }
+
+static void busy(const char *title, const char *line1, const char *line2) { busy_back(title, line1, line2, ""); }
 
 static int rowHeight(void) { return bodyLh + smallLh + 16; }
 static int actionHeight(void) { return bodyLh + 16; }
@@ -1191,7 +1210,10 @@ static void download(Row *row) {
   sb_add(&s, "/");
   sb_add(&s, name);
 
-  busy("Downloading", row->title, "The screen does not respond until the download ends.");
+  busy_back("Downloading", row->title,
+            navBar ? "Tap the arrow at the top to stop. Nothing is saved if you stop."
+                   : "Press Back to stop. Nothing is saved if you stop.",
+            "Stop");
 
   int server = viaServer(), fellBack = 0, r;
   for (;;) {
@@ -1227,6 +1249,11 @@ static void download(Row *row) {
   }
 
   r = fetch_file(url, dest);
+  if (r == DSN_ERR_CANCELLED) {
+    set_status("Download stopped. Nothing was saved.", 0);
+    dropBack = 1;
+    return;
+  }
   if (r <= 0) {
     if (r == DSN_ERR_IO && fellBack == 0 && server) set_status("Download failed. Check the optimizer server, or turn it off in Settings.", 0);
     else net_error("Download failed", r == 0 ? DSN_ERR_IO : r);
@@ -1640,7 +1667,7 @@ static void confirm_buy(int idx) {
     hints("Back", "Select");
     dsn_refresh();
 
-    int e = dsn_wait_event(), t = DSN_EV_TYPE(e);
+    int e = wait_event(), t = DSN_EV_TYPE(e);
     if (t == DSN_EV_TAP || t == DSN_EV_LONG_PRESS) {
       int hit = choice_hit(&c, DSN_EV_X(e), DSN_EV_Y(e));
       if (hit < 0) continue;
@@ -1706,7 +1733,7 @@ static int settings(void) {
     hints("Back", "Select");
     dsn_refresh();
 
-    int e = dsn_wait_event(), t = DSN_EV_TYPE(e);
+    int e = wait_event(), t = DSN_EV_TYPE(e);
     if (t == DSN_EV_TAP) {
       int top = header("Settings and account", 0) + 8;  // same layout as drawn
       int y0 = DSN_EV_Y(e);
@@ -1818,7 +1845,7 @@ static int ask_update(void) {
     choice_draw(&c, labels, navBar ? -1 : item, 1);
     hints("Later", "Select");
     dsn_refresh();
-    int e = dsn_wait_event(), t = DSN_EV_TYPE(e);
+    int e = wait_event(), t = DSN_EV_TYPE(e);
     if (t == DSN_EV_TAP || t == DSN_EV_LONG_PRESS) {
       int hit = choice_hit(&c, DSN_EV_X(e), DSN_EV_Y(e));
       if (hit < 0) continue;
@@ -1887,7 +1914,7 @@ int main(void) {
 
   for (;;) {
     draw_list();
-    int e = dsn_wait_event(), t = DSN_EV_TYPE(e), n = actions();
+    int e = wait_event(), t = DSN_EV_TYPE(e), n = actions();
     if (t == DSN_EV_TAP && pager_hit(DSN_EV_X(e), DSN_EV_Y(e))) {
       t = pager_hit(DSN_EV_X(e), DSN_EV_Y(e)) < 0 ? DSN_EV_SWIPE_DOWN : DSN_EV_SWIPE_UP;
     } else if (t == DSN_EV_TAP) {
