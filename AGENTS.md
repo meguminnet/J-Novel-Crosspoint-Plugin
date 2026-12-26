@@ -69,7 +69,10 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
 ## CI and releases
 
 - `CI` runs on every branch push and pull request: web card tests; app build,
-  `app.bin` match check, app tests.
+  `app.bin` match check, app tests. It keeps `app.bin`, `manifest.json` and
+  `plugin.js` as the `jnc-plugin` artifact (same `jnc` folder as the release
+  zip). On pull requests from this repository, one comment links to the
+  artifact; each new build updates it.
 - `Release` runs on tags `v*`: the tag must equal `v` + `manifest.json`'s
   version; same checks; uploads `jnc-<version>.zip` (`app.bin`,
   `manifest.json`, `plugin.js`) and the same three files one by one to a
@@ -173,8 +176,8 @@ purchases, app updates), and
 - `app_api` in `manifest.json` = `APP_API` in `jnc.c` (tested). Raise both when
   `app.bin` starts to need newer firmware: older apps then won't install it.
   The app can't read the firmware's version.
-- A new file in the plugin folder must be added to `install_update()` and
-  `release.yml`; versions already out won't fetch it.
+- A new file in the plugin folder must be added to `install_update()`,
+  `release.yml` and `ci.yml`; versions already out won't fetch it.
 - `update.dat`: u32 time GitHub was last asked (kept on failure too, so a
   blocked GitHub costs one wait a day), the version last offered (16 bytes),
   "just updated" byte, 3 spare. With the clock unset, there is no daily check.

@@ -1,6 +1,7 @@
 # Tests the web card, builds app.bin and runs the app against a fake
 # J-Novel Club in dessen's desktop runner. Also checks that the committed
-# app.bin is the one the source builds.
+# app.bin is the one the source builds. The plugin's files are kept as an
+# artifact, and a comment on the pull request links to it.
 name: CI
 
 on:
@@ -8,6 +9,9 @@ on:
     branches: ["**"]  # every branch, not tags (Release handles those)
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   web-card:
@@ -21,6 +25,8 @@ jobs:
 
   app:
     runs-on: ubuntu-latest
+    outputs:
+      artifact-url: ${{ steps.upload.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/dessen-setup
@@ -34,7 +40,49 @@ jobs:
           fi
       - name: App tests (desktop runner)
         run: make -C app test DESSEN="$DESSEN"
+      - name: Package
+        run: |
+          mkdir -p dist/jnc
+          cp app.bin manifest.json plugin.js dist/jnc/
       - uses: actions/upload-artifact@v4
+        id: upload
         with:
-          name: app.bin
-          path: app.bin
+          name: jnc-plugin
+          path: dist
+          if-no-files-found: error
+
+  # One comment per pull request, updated by later builds. Pull requests from
+  # forks get a read-only token, so they have no comment.
+  comment:
+    needs: [web-card, app]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment with the artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          ARTIFACT_URL: ${{ needs.app.outputs.artifact-url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          marker="<!-- jnc-plugin-build -->"
+          cat > body.md <<EOF
+          $marker
+          **Plugin build for $SHA**
+
+          Download: [jnc-plugin.zip]($ARTIFACT_URL) (\`app.bin\`, \`manifest.json\`, \`plugin.js\`)
+
+          To test it, copy the files in the zip's \`jnc\` folder into the plugin's folder on the SD card. You must be signed in to GitHub to download it. [Build log]($RUN_URL)
+          EOF
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@body.md --silent
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@body.md --silent
+          fi
