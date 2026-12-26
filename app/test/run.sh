@@ -29,8 +29,13 @@ again() {
       >"$WORK/out" 2>"$WORK/err"
   fi
 }
+# in_days <days> <keys>: the same as again, that many days from now.
+in_days() { DESSEN_NOW=$(($(date +%s) + $1 * 86400)) again "$2"; }
 expect() {  # expect <text the screen trace must contain>
   if ! grep -qF -- "$1" "$WORK/out"; then echo "FAIL [$CASE] screen lacks: $1"; fails=$((fails + 1)); fi
+}
+lacks() {  # lacks <text the screen trace must not contain>
+  if grep -qF -- "$1" "$WORK/out"; then echo "FAIL [$CASE] screen has: $1"; fails=$((fails + 1)); fi
 }
 expect_file() {
   if [ ! -f "$WORK/fs/$1" ]; then echo "FAIL [$CASE] missing file: $1"; fails=$((fails + 1)); fi
@@ -87,20 +92,21 @@ grep -q "Reading your library" "$WORK/out" && { echo "FAIL [$CASE] library read 
 # New purchases: the app asks first ("Update now" is selected).
 run "new purchases: update now" "b"
 JNC_BOOKS=26 python3 -I "$HERE/fixtures.py" "$WORK/net" "$WORK/fs.new"
-again "cb"
+in_days 8 "cb"
 expect "Checking for new purchases"
 expect "You bought volumes since the library was last read."
 expect "26 volumes in 7 series."
 
 run "new purchases: later" "b"
 JNC_BOOKS=26 python3 -I "$HERE/fixtures.py" "$WORK/net" "$WORK/fs.new"
-again "pc"
+in_days 8 "pc"
 expect "New purchases on J-Novel Club. Refresh library adds them."
 expect "New purchases to add"
 grep -q "26 volumes in 7 series." "$WORK/out" && { echo "FAIL [$CASE] library read without asking"; fails=$((fails + 1)); }
 expect_file "app/later.dat"
-again "b"
+in_days 30 "b"
 expect "New purchases to add"
+lacks "Checking for new purchases"
 grep -q "You bought volumes since" "$WORK/out" && { echo "FAIL [$CASE] asked again after Later"; fails=$((fails + 1)); }
 again "pcb"
 expect "26 volumes in 7 series."
@@ -114,11 +120,43 @@ again "b"
   { echo "FAIL [$CASE] Settings button moved"; fails=$((fails + 1)); }
 
 run "no new purchases" "b"
-again "b"
+in_days 8 "b"
 expect "Checking for new purchases"
 awk '/^refresh/{last=f; f=""; next} {f=f $0 "\n"} END{printf "%s", last}' "$WORK/out" | grep -q "Checking for new" &&
   { echo "FAIL [$CASE] check message left on screen"; fails=$((fails + 1)); }
 grep -q "Reading your library" "$WORK/out" && { echo "FAIL [$CASE] library read again"; fails=$((fails + 1)); }
+
+run "new purchases: checked once a week" "b"
+in_days 6 "b"
+lacks "Checking for new purchases"
+in_days 7 "b"
+expect "Checking for new purchases"
+in_days 13 "b"
+lacks "Checking for new purchases"
+in_days 15 "b"
+expect "Checking for new purchases"
+DESSEN_NOW=100 again "b"  # the clock isn't set
+lacks "Checking for"
+
+run "new purchases: a failed check is tried again after a day" "b"
+mv "$WORK/net/labs.j-novel.club" "$WORK/net/gone"
+in_days 8 "b"
+expect "Checking for new purchases"
+in_days 8 "b"
+lacks "Checking for new purchases"
+mv "$WORK/net/gone" "$WORK/net/labs.j-novel.club"
+in_days 10 "b"
+expect "Checking for new purchases"
+in_days 12 "b"
+lacks "Checking for new purchases"
+
+run "new purchases: still marked when the refresh fails" "b"
+JNC_BOOKS=26 python3 -I "$HERE/fixtures.py" "$WORK/net" "$WORK/fs.new"
+rm "$LIB&skip=0&limit=8"
+in_days 8 "cb"
+expect "You bought volumes since the library was last read."
+in_days 8 "b"
+expect "New purchases to add"
 
 run "refresh reads the library again" "b"
 again "pcb"
@@ -258,8 +296,10 @@ expect_no_file "$B1"
 BUY=1 run "buy and download" "cccnc"
 expect "Bought. Saved to /J-Novel Club."
 expect_file "$B1"
-
 expect "Press Down, then Confirm, to buy."
+again "b"
+expect "New purchases to add"
+lacks "Checking for new purchases"
 
 # Touch: the buttons stack on a narrow screen. Don't buy at y=638, Buy at y=720.
 TOUCH=1 BUY=1 run "touch: one tap on Buy only selects it" "ccct240,720;"
@@ -364,9 +404,6 @@ release() {  # release <version> [app_api]: publish it, with 2.0.1 installed
 installed() {  # installed <version>: manifest.json's, and the plugin.js that goes with it
   grep -qF "\"$1\"" "$WORK/fs/app/manifest.json" || { echo "FAIL [$CASE] version $1 not installed"; fails=$((fails + 1)); }
 }
-lacks() {  # lacks <text the screen trace must not contain>
-  if grep -qF -- "$1" "$WORK/out"; then echo "FAIL [$CASE] screen has: $1"; fails=$((fails + 1)); fi
-}
 
 SETUP='release 2.0.10' run "update: offered at start and installed" "c"
 expect "Checking for app updates"
@@ -385,7 +422,7 @@ lacks "The app is updated"
 SETUP='release 2.1.0' run "update: Later is asked once" "pcb"
 expect "To update later: Settings, Check for app updates."
 installed 2.0.1
-printf '\0\0\0\0' | dd of="$WORK/fs/app/update.dat" conv=notrunc status=none  # a day later
+printf '\0\0\0\0' | dd of="$WORK/fs/app/update.dat" conv=notrunc status=none  # due again
 again "b"
 expect "Checking for app updates"
 lacks "of this app is out"
@@ -408,9 +445,27 @@ installed 2.0.1
 
 SETUP='release 2.1.0; rm "$REL/latest/download/manifest.json"' run "update: GitHub does not answer" "b"
 expect "Checking for app updates"
-last_frame | grep -q "app updates" && { echo "FAIL [$CASE] a failed daily check is left on screen"; fails=$((fails + 1)); }
+last_frame | grep -q "app updates" && { echo "FAIL [$CASE] a failed check is left on screen"; fails=$((fails + 1)); }
 again "b"
 lacks "Checking for app updates"
+in_days 2 "b"
+expect "Checking for app updates"
+
+SETUP='release 2.0.1' run "update: checked once a week" "b"
+expect "Checking for app updates"
+in_days 6 "b"
+lacks "Checking for"
+in_days 8 "b"
+expect "Checking for app updates"
+
+# update.dat from 2.1.2 has 24 bytes: what it says still holds.
+SETUP='release 2.1.0' run "update: update.dat from 2.1.2" "pcb"
+truncate -s 24 "$WORK/fs/app/update.dat"
+again "b"
+lacks "Checking for"
+in_days 8 "b"
+expect "Checking for app updates"
+lacks "of this app is out"
 
 SETUP='release 2.1.0; echo "<html>" > "$REL/download/v2.1.0/app.bin"' run "update: damaged app.bin changes nothing" "cb"
 expect "The app was not updated: the download is damaged."
