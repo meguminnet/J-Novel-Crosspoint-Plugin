@@ -164,10 +164,12 @@ purchases, app updates), and
   count, sorted A-Z by name). Max 1,700 volumes.
 - `Rec.sub` holds `volume.publishing` as `YYYY-MM-DD` (older caches hold
   `volume.shortTitle`; shown only when it differs from the row title).
-- New purchases: at start, `GET /me/library?skip=<cached count>&limit=1`; any
-  book means the library grew (works whatever J-Novel Club's order). The app
-  asks Later / Update now; Later writes `later.dat` (u32 = the cache's build
-  time) so it asks only once per library read; a refresh deletes it.
+- New purchases: at start, at most once a week (see Checks at start), `GET /me/library?skip=<cached count>&limit=1`; any
+  book means the library grew (works whatever J-Novel Club's order). `later.dat`
+  (u32 = the cache's build time) marks known purchases that aren't in the cache:
+  written when the check finds some (before asking Later / Update now) and after
+  buying on the reader. While it holds, the Refresh button says "New purchases
+  to add" and nothing is asked or checked; a successful refresh deletes it.
 - Library pages are requested 8 at a time, halved while an answer doesn't fit
   the 24 KB response buffer.
 
@@ -188,10 +190,22 @@ purchases, app updates), and
   The app can't read the firmware's version.
 - A new file in the plugin folder must be added to `install_update()`,
   `release.yml` and `ci.yml`; versions already out won't fetch it.
-- `update.dat`: u32 time GitHub was last asked (kept on failure too, so a
-  blocked GitHub costs one wait a day), the version last offered (16 bytes),
-  "just updated" byte, 3 spare. With the clock unset, there is no daily check.
+- `update.dat`: u32 time GitHub was last asked, the version last offered (16
+  bytes), "just updated" byte, 3 spare, u32 time J-Novel Club was last asked for
+  new purchases (files from 2.1.2 and older end before it: 24 bytes, still read).
 - The firmware doesn't check TLS certificates, so neither do updates.
+
+### Checks at start
+
+- The owner wants a fast start: with a cached library and no check due, the app
+  doesn't turn Wi-Fi on. New purchases and app updates are each checked at most
+  once a week (`check_due`), or when the reader's owner asks (Refresh library,
+  Settings). Reading the library counts as a check for purchases.
+- A failed check is due again after a day (`check_done` saves a time six days
+  back), so being offline costs one wait a day. When the first check finds no
+  Wi-Fi, the second one isn't tried.
+- With the clock unset, nothing is checked at start.
+- Tests: `in_days <days> <keys>` in `run.sh` runs the app with a later clock.
 
 ### Other files
 

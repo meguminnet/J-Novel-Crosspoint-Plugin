@@ -16,7 +16,10 @@ shot() {
   python3 -I "$HERE/shots.py" "$WORK/net" "$WORK/fs"
   run "$2" "" /dev/null
   [ -n "${4:-}" ] && python3 -I "$HERE/shots.py" "$WORK/net" "$WORK/fs.new" new
+  # The check for new purchases runs once a week.
+  [ -n "${4:-}" ] && export DESSEN_NOW=$(($(date +%s) + 8 * 86400))
   run "$2" "$3" "$OUT/$1"
+  unset DESSEN_NOW
 }
 run() {
   local env=(DESSEN_SCREEN=480x800 DESSEN_FS_ROOT="$WORK/fs" DESSEN_NET_ROOT="$WORK/net" DESSEN_BOARD="$1")

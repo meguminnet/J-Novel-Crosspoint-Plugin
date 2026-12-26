@@ -29,8 +29,8 @@ on the SD card.
 
 ## Updates
 
-Once a day, when it starts and is online, the app asks GitHub whether a newer
-version is out. If there is one, choose **Update now** or **Later**:
+Once a week, when it starts, the app asks GitHub whether a newer version is
+out. If there is one, choose **Update now** or **Later**:
 
 <img src="docs/screenshots/app-update-touch.png" width="240" alt="App update: Later or Update now">
 
@@ -86,15 +86,20 @@ doesn't respond until it's done. Up to 1,700 volumes are kept.
 
 ### New purchases
 
-Each time the app starts, it checks J-Novel Club for volumes you've bought
-since (the message shows at the bottom of the screen; please wait for it).
-If there are new ones, it asks before reading the library again, because
-that can take a while:
+Once a week, when it starts, the app checks J-Novel Club for volumes you've
+bought since the library was last read (the message shows at the bottom of the
+screen; please wait for it). On other days it opens straight away, without
+Wi-Fi. If there are new ones, it asks before reading the library again,
+because that can take a while:
 
 <img src="docs/screenshots/new-purchases-buttons.png" width="240" alt="New purchases: Later or Update now">
 
 Choose **Update now**, or **Later**: the Refresh library button then says
 "New purchases to add", and the app won't ask again until you refresh.
+
+- Bought something and don't want to wait? Choose **Refresh library**.
+- If a weekly check fails (no Wi-Fi, for example), the app tries again the next
+  day. If the reader's clock isn't set, it doesn't check by itself.
 
 ## Buying with coins
 
@@ -117,7 +122,7 @@ confirm). You can turn it off again from the reader's Settings.
    touch screen**, tap **Buy for N coins** twice, or hold it. Tap **Don't
    buy** to leave.
 4. The volume downloads right away (a preorder once it's out), and shows up
-   in the series after the next start or a Refresh library.
+   in the series after a Refresh library.
 
 Good to know:
 
@@ -161,8 +166,8 @@ The J-Novel Club card on the reader's web page (**Settings**) has:
 | `config.json` | Your sign-in and settings. Delete it (or tap **Clear**) to sign out. |
 | `token.json` | Your sign-in session; made again when needed. |
 | `library.idx`, `lib-…dat` | Your library, saved on the card. Delete them to read it again from scratch. |
-| `update.dat` | When the app last checked for updates, and which version it offered. |
-| `later.dat` | Remembers that you chose **Later** for new purchases. |
+| `update.dat` | When the app last checked for updates and new purchases, and which version it offered. |
+| `later.dat` | Remembers that there are new purchases to add. |
 | `library-prefs.json` | The web page's hidden series and sort order. |
 
 Anything else (such as a `device.json` from older versions) can be deleted.
