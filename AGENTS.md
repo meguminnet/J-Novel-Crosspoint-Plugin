@@ -134,6 +134,10 @@ purchases, app updates), and
 - `navBar` = touch reader with no button bar (`has_touch && hint_height == 0`):
   back arrow in every header (registered with `dsn_back_button`), Previous /
   Next page buttons, thin row separators, no selection highlight.
+- `settings()`: one large outlined button per setting (label, small second line,
+  a switch where the setting can be changed here), the status right below them.
+  "Back to the library" is left out when `navBar` shows the back arrow. Its
+  messages are cleared on leaving, except an unfinished update (`updateNote`).
 - `Choice` helpers draw one or two large buttons (side by side, stacked below
   600 px wide), at least `min_touch` tall; the selected one is black.
 - Buy confirmation: buttons boards start on **Don't buy** (Down, then

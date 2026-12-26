@@ -1856,6 +1856,9 @@ static int fetch_release(const char *leaf, const char *dest) {
   return r;
 }
 
+// `status` says how to finish an update: it stays when Settings is left.
+static int updateNote;
+
 // Installs newVersion and restarts the app. Returns only when that failed,
 // with the reason in `status`.
 static void install_update(void) {
@@ -1877,6 +1880,7 @@ static void install_update(void) {
     // The new file is no app: the old one is gone, so try hard to get it.
     for (int i = 0; r == DSN_ERR_FORMAT && i < 3; i++) r = fetch_release("app.bin", "app.bin");
   }
+  updateNote = changed;
   if (r == DSN_ERR_FORMAT && changed) {
     set_status("The update is damaged. Before you close the app, update again from Settings.", 0);
     return;
@@ -1941,54 +1945,102 @@ static void apply_optimizer(int on) {
   scopy(cfg.use_server, sizeof cfg.use_server, on ? "on" : "off", on ? 2 : 3);
 }
 
+enum { SIGN_IN, OPTIMIZER, BUYING, UPDATE, LEAVE, SETTINGS_ITEMS };
+
+// One settings button: its label, a smaller second line, and an on/off switch
+// (-1 for none).
+static void setting_label(int i, const char **label, char *sub, int cap, int *on) {
+  Sb s;
+  sb_init(&s, sub, cap);
+  *on = -1;
+  if (i == SIGN_IN) {
+    *label = cfg.email[0] ? "Sign in again" : "Sign in to J-Novel Club";
+    sb_add(&s, cfg.email[0] ? cfg.email : "With your email and password");
+  } else if (i == OPTIMIZER) {
+    *label = "Optimizer server";
+    if (cfg.server[0]) *on = viaServer();
+    sb_add(&s, cfg.server[0] ? "Set up on the reader's web page" : "Not set up. Use the reader's web page.");
+  } else if (i == BUYING) {
+    // Only turned off here, so there is no switch while it is off.
+    *label = "Buying with coins";
+    if (buyOn()) *on = 1;
+    sb_add(&s, buyOn() ? "Turning it on needs the web page" : "Off. Turn on from the reader's web page.");
+  } else if (i == UPDATE) {
+    *label = "Check for app updates";
+    if (appVersion[0]) sb_add(&s, "You have "), sb_add(&s, appVersion);
+  } else {
+    *label = "Back to the library";
+  }
+}
+
+// A switch with its right edge at `right`. Returns its width.
+static int draw_switch(int right, int cy, int on, int inverted) {
+  int h = bodyLh, w = 2 * h, x = right - w, y = cy - h / 2, d = h - 10;
+  int ink = inverted ? DSN_WHITE : DSN_BLACK, paper = inverted ? DSN_BLACK : DSN_WHITE;
+  if (on) dsn_fill_round(x, y, w, h, ink, h / 2, DSN_CORNERS_ALL);
+  else dsn_stroke(x, y, w, h, ink, 2, h / 2, DSN_CORNERS_ALL);
+  dsn_fill_round(on ? right - d - 5 : x + 5, y + 5, d, d, on ? paper : ink, d / 2, DSN_CORNERS_ALL);
+  return w;
+}
+
+// Large buttons over the full width, with the status below them so they never
+// move. *top and *step place the buttons for taps.
+static void draw_settings(int item, int items, int *top, int *step) {
+  char saved = status[0];
+  status[0] = 0;
+  int y = header("Settings and account", 0) + 4, two = bodyLh + smallLh;
+  status[0] = saved;
+  int fit = (H - hintH - 12 - 2 * smallLh - y) / items;  // two status lines below
+  int gap = fit >= two + 24 ? 12 : 6, h = fit - gap;
+  if (h > two + 28) h = two + 28;
+  if (h < minTouch) h = minTouch;
+  *top = y, *step = h + gap;
+  for (int i = 0; i < items; i++, y += h + gap) {
+    const char *label;
+    char sub[160];
+    int on, sel = i == item && !navBar, inv = sel ? DSN_TEXT_INVERTED : 0, w = W - 2 * gutter - 32;
+    setting_label(i, &label, sub, sizeof sub, &on);
+    if (sel) dsn_fill_round(gutter, y, W - 2 * gutter, h, DSN_BLACK, 14, DSN_CORNERS_ALL);
+    else dsn_stroke(gutter, y, W - 2 * gutter, h, DSN_BLACK, 2, 14, DSN_CORNERS_ALL);
+    if (on >= 0) w -= draw_switch(W - gutter - 16, y + h / 2, on, sel) + 12;
+    int ty = y + (h - (sub[0] ? two : bodyLh)) / 2;
+    text(gutter + 16, ty, w, bodyLh, label, DSN_FONT_BODY, DSN_ALIGN_LEFT, 1, DSN_TEXT_BOLD | inv);
+    if (sub[0]) text(gutter + 16, ty + bodyLh, w, smallLh, sub, DSN_FONT_SMALL, DSN_ALIGN_LEFT, 1, inv);
+  }
+  if (status[0]) text(gutter, y, W - 2 * gutter, smallLh, status, DSN_FONT_SMALL, DSN_ALIGN_LEFT, 2, 0);
+  hints("Back", "Select");
+  dsn_refresh();
+}
+
+// Leaving Settings: its messages stay behind, except an update to finish.
+static int leave_settings(void) {
+  if (!updateNote) status[0] = 0;
+  return 0;
+}
+
 // Returns 1 when the library should be reloaded.
 static int settings(void) {
-  enum { SIGN_IN, OPTIMIZER, BUYING, UPDATE, LEAVE, ITEMS };
-  int item = 0;
+  // The back arrow already leads to the library.
+  int item = 0, items = navBar ? LEAVE : SETTINGS_ITEMS;
   status[0] = 0;
+  updateNote = 0;
   for (;;) {
-    const char *items[ITEMS];
-    char signedIn[200], opt[80], update[64];
-    Sb s;
-    sb_init(&s, signedIn, sizeof signedIn);
-    sb_add(&s, cfg.email[0] ? "Sign in again (" : "Sign in to J-Novel Club");
-    if (cfg.email[0]) sb_add(&s, cfg.email), sb_add(&s, ")");
-    sb_init(&s, opt, sizeof opt);
-    sb_add(&s, "Optimizer server: ");
-    sb_add(&s, !cfg.server[0] ? "not set up (web page)" : viaServer() ? "on" : "off");
-    sb_init(&s, update, sizeof update);
-    sb_add(&s, "Check for app updates");
-    if (appVersion[0]) sb_add(&s, " (you have "), sb_add(&s, appVersion), sb_add(&s, ")");
-    items[SIGN_IN] = signedIn;
-    items[OPTIMIZER] = opt;
-    items[UPDATE] = update;
-    items[BUYING] = buyOn() ? "Buying with coins: on" : "Buying with coins: off (web page)";
-    items[LEAVE] = "Back to the library";
-    int y = header("Settings and account", 0) + 8, h = actionHeight();
-    for (int i = 0; i < ITEMS; i++, y += h) {
-      if (i == item && !navBar) dsn_fill_round(gutter - 12, y + 2, W - 2 * gutter + 24, h - 4, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
-      text(gutter, y + 8, W - 2 * gutter, bodyLh, items[i], DSN_FONT_BODY, DSN_ALIGN_LEFT, 1, 0);
-    }
-    text(gutter, y + 16, W - 2 * gutter, smallLh,
-         "The optimizer server URL and password, and buying with coins, are set on the reader's web page, "
-         "Settings.",
-         DSN_FONT_SMALL, DSN_ALIGN_LEFT, 3, 0);
-    hints("Back", "Select");
-    dsn_refresh();
+    int top, step;
+    draw_settings(item, items, &top, &step);
 
     int e = wait_event(), t = DSN_EV_TYPE(e);
-    if (t == DSN_EV_TAP) {
-      int top = header("Settings and account", 0) + 8;  // same layout as drawn
-      int y0 = DSN_EV_Y(e);
-      if (y0 < top || y0 >= top + ITEMS * h) continue;
-      item = (y0 - top) / h;
+    if (t == DSN_EV_TAP || t == DSN_EV_LONG_PRESS) {
+      int y = DSN_EV_Y(e);
+      if (y < top || y >= top + items * step) continue;
+      item = (y - top) / step;
       t = DSN_EV_CONFIRM;
     }
-    if (t == DSN_EV_BACK) return 0;
+    if (t == DSN_EV_BACK) return leave_settings();
     if (t == DSN_EV_PREV && item > 0) item--;
-    else if (t == DSN_EV_NEXT && item < LEAVE) item++;
+    else if (t == DSN_EV_NEXT && item < items - 1) item++;
     else if (t == DSN_EV_CONFIRM) {
-      if (item == LEAVE) return 0;
+      if (item == LEAVE) return leave_settings();
+      updateNote = 0;
       if (item == UPDATE) {
         if (!appVersion[0]) {
           set_status("Can't tell this app's version: its manifest.json can't be read.", 0);
