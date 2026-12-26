@@ -80,6 +80,10 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
   Or on GitHub: Releases → Draft a new release → tag `v<version>` ("Create
   new tag on publish", target `main`) → Publish; the workflow adds the files to
   that release.
+- Every release's notes name the dessen version. The workflow reads it from
+  the pinned checkout (`library.json`) and adds "Needs CrossPoint firmware with
+  dessen <major.minor>." Notes written by hand should say it too; if they
+  don't, the workflow appends the line.
 
 ## Working agreement
 
@@ -88,6 +92,9 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
 - Don't bump `manifest.json`'s version on your own: the owner says when.
 - Update `README.md` when behaviour a reader sees changes, and redraw the
   screenshots if a screen in them changed.
+- Changing `app/DESSEN_COMMIT` to a new dessen version: also update the version
+  in `README.md` (What you need) and here (dessen ABI notes), and say so in the
+  next release's notes. Patch notes always name the dessen version.
 - Nothing here is verified on hardware unless the owner says so; say what was
   tested (desktop runner, fixtures) and what wasn't (real J-Novel Club answers,
   a real device).

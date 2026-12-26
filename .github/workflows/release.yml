@@ -44,14 +44,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Apps and firmware must use the same dessen version, so the notes name it.
+          dessen=$(node -p "require('$DESSEN/library.json').version.split('.').slice(0, 2).join('.')")
+          needs="Needs CrossPoint firmware with dessen $dessen."
           # manifest.json tells readers there is an update, so it goes up last.
           files=("dist/jnc-$VERSION.zip" dist/jnc/plugin.js dist/jnc/app.bin)
           # A release made on the GitHub web page already exists: add the files to it.
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
             gh release upload "$GITHUB_REF_NAME" dist/jnc/manifest.json --clobber
+            notes=$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)
+            if ! grep -qiF "dessen $dessen" <<< "$notes"; then
+              gh release edit "$GITHUB_REF_NAME" --notes "$notes"$'\n\n'"$needs"
+            fi
           else
             gh release create "$GITHUB_REF_NAME" "${files[@]}" dist/jnc/manifest.json \
               --title "J-Novel Club $VERSION" --generate-notes \
-              --notes "From 2.0.1 or older, copy the files in the zip's jnc folder into the plugin's folder on the SD card. Newer versions update themselves: Settings, Check for app updates. Needs CrossPoint firmware that runs dessen apps."
+              --notes "From 2.0.1 or older, copy the files in the zip's jnc folder into the plugin's folder on the SD card. Newer versions update themselves: Settings, Check for app updates. $needs"
           fi

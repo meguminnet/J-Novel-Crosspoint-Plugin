@@ -14,6 +14,8 @@ with the J-Novel Coins you already have.
 
 - A CrossPoint e-reader with firmware that runs **dessen apps** (small apps
   loaded from the SD card). Older firmware can't run this plugin.
+- The app is made for **dessen 0.2**. Dessen is still changing, so firmware
+  with another dessen version may not run it. The notes of each new release say which version it needs.
 - A J-Novel Club account with an email and password. Accounts that sign in
   with Google or Facebook can't be used.
 - Wi-Fi saved on the reader (Settings → Wi-Fi).
