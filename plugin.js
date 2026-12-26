@@ -2,7 +2,8 @@
 // plus the optional optimizer server's URL and password, in the browser and
 // stores them in config.json in the plugin's folder. The reader's own app
 // (app.bin, source in app/) reads the same config.json, and can also sign in
-// on the reader itself.
+// on the reader itself. Both encrypt the passwords in it with a key only this
+// reader has.
 //
 // The card also has a library page for big libraries: volumes grouped by
 // series, with search, sorting, hidden series, "already on the reader" marks
@@ -92,6 +93,9 @@ CrossPoint.registerPlugin(async (container, api) => {
   const clearBtn = el('jn-clear');
 
   // config.json keys:
+  //   password_enc, optimizer_key_enc  the passwords, encrypted (see "secrets");
+  //                          "password" and "optimizer_key" hold them in plain
+  //                          text when the reader has no key, or from an older version
   //   server, optimizer_key  the optimizer's URL and password, kept even while
   //                          the optimizer is turned off
   //   use_server             "on" / "off"
@@ -142,8 +146,66 @@ CrossPoint.registerPlugin(async (container, api) => {
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  function writeConfig(cfg) {
-    return api.writeFile(CONFIG_PATH, b64(JSON.stringify(cfg)));
+  // --- secrets -----------------------------------------------------------------
+  // A secret is saved as hex(iv || AES-128-CBC("jnc1:" + value)). The key is the
+  // first 16 bytes of the reader's device ID for this plugin; the reader app
+  // (app/jnc.c) gets the same ID and reads and writes the same format.
+
+  const SECRETS = ['password', 'optimizer_key'];
+  const SECRET_MARK = 'jnc1:';
+  let kept = {};          // encrypted values that could not be read, by config key
+
+  const toB64 = (bytes) => btoa(String.fromCharCode(...bytes));
+  const fromB64 = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
+  const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const fromHex = (str) => Uint8Array.from(str.match(/../g) || [], (h) => parseInt(h, 16));
+
+  // The key in base64, or null when the reader has none to give. Throws when
+  // the reader does not answer.
+  async function secretKey() {
+    // The app's ID is made from the folder name as it is, the web page's from
+    // the name in lowercase: they only match for a lowercase name.
+    if (/[A-Z]/.test(api.name)) return null;
+    const r = await fetch('/api/status?plugin=' + encodeURIComponent(api.name));
+    if (!r.ok) throw new Error('the reader did not answer');
+    const id = (await r.json()).deviceId;
+    return /^[0-9a-f]{64}$/.test(id || '') ? toB64(fromHex(id.slice(0, 32))) : null;
+  }
+
+  async function seal(key, value) {
+    const iv = crypto.getRandomValues(new Uint8Array(16));
+    const r = await api.crypto('aesenc', { key, iv: toB64(iv), data: b64(SECRET_MARK + value) });
+    if (!r || !r.data) throw new Error('the reader could not encrypt the password');
+    return toHex(iv) + toHex(fromB64(r.data));
+  }
+
+  // The value, or null when it can't be read with this key.
+  async function unseal(key, sealed) {
+    if (!key || !/^([0-9a-f]{32}){2,}$/.test(sealed)) return null;
+    const bytes = fromHex(sealed);
+    const r = await api.crypto('aesdec', { key, iv: toB64(bytes.slice(0, 16)), data: toB64(bytes.slice(16)) });
+    if (!r || !r.data) return null;
+    const plain = fromB64(r.data);  // the PKCS#7 padding is left in place
+    const pad = plain[plain.length - 1];
+    if (!pad || pad > 16) return null;
+    const text = new TextDecoder().decode(plain.slice(0, plain.length - pad));
+    return text.startsWith(SECRET_MARK) ? text.slice(SECRET_MARK.length) : null;
+  }
+
+  async function writeConfig(cfg) {
+    const out = { ...cfg };
+    const key = SECRETS.some((name) => cfg[name]) ? await secretKey() : null;
+    for (const name of SECRETS) {
+      if (out[name] && key) {
+        out[name + '_enc'] = await seal(key, out[name]);
+        delete out[name];
+      } else if (out[name] === '' && kept[name]) {
+        out[name + '_enc'] = kept[name];
+        delete out[name];
+      }
+    }
+    await api.writeFile(CONFIG_PATH, b64(JSON.stringify(out)));
+    for (const name of SECRETS) if (cfg[name] !== '') delete kept[name];
   }
 
   async function readJson(path) {
@@ -156,8 +218,30 @@ CrossPoint.registerPlugin(async (container, api) => {
     }
   }
 
-  function loadConfig() {
-    return readJson(CONFIG_PATH);
+  // config.json with its passwords readable; the ones that can't be read are
+  // empty and stay in `kept`.
+  async function loadConfig() {
+    const cfg = await readJson(CONFIG_PATH);
+    if (!cfg) return cfg;
+    const plain = SECRETS.some((name) => cfg[name]);
+    let key = null;
+    try {
+      if (plain || SECRETS.some((name) => cfg[name + '_enc'])) key = await secretKey();
+    } catch (e) {}
+    for (const name of SECRETS) {
+      const sealed = cfg[name + '_enc'];
+      delete cfg[name + '_enc'];
+      if (cfg[name] || !sealed) continue;
+      let value = null;
+      try { value = await unseal(key, sealed); } catch (e) {}
+      cfg[name] = value || '';
+      if (value === null) kept[name] = sealed;
+    }
+    // Plain passwords from an older version are encrypted now.
+    if (plain && key) {
+      try { await writeConfig(cfg); } catch (e) { console.warn('J-Novel Club: passwords not encrypted:', e); }
+    }
+    return cfg;
   }
 
   async function post(path, params) {
@@ -756,7 +840,11 @@ CrossPoint.registerPlugin(async (container, api) => {
     el('jn-use').checked = cfg.use_server === 'on';
     el('jn-buy').checked = cfg.buy_with_coins === 'on';
     clearBtn.style.display = '';
-    if (viaServer(cfg) && !cfg.optimizer_key) {
+    if (kept.password) {
+      status("The saved password can't be read on this reader. Type it again and Save.");
+    } else if (kept.optimizer_key) {
+      status("The saved optimizer password can't be read on this reader. Type it again and Save.");
+    } else if (viaServer(cfg) && !cfg.optimizer_key) {
       status('Add the optimizer password and Save (or untick "Use the optimizer server"): ' +
         'the server refuses downloads without it.');
     } else {

@@ -2,6 +2,11 @@
 // without hardware. Mirrors the documented device limits: the relay caps bodies
 // at 32 KB and never follows redirects; fetchToSd never follows redirects.
 
+import { createCipheriv, createDecipheriv } from 'node:crypto';
+
+// The ID dessen's desktop runner gives apps, so the web card and app tests share a key.
+export const DEVICE_ID = '00112233445566778899aabbccddeeff'.repeat(2);
+
 export const JNC = 'https://labs.j-novel.club';
 export const OPTIMIZER = 'http://optimizer.test:8000';
 export const OPTIMIZER_KEY = 'secret-key';
@@ -123,6 +128,8 @@ export class MockDevice {
     this.sd = new Map();          // absolute path -> string
     this.fetchToSdCalls = [];
     this.relayCalls = [];
+    this.name = 'jnc';            // the plugin's folder name
+    this.deviceId = DEVICE_ID;    // null: a reader that can't give one
     this.failFetchToSd = null;    // set to a result object to force a failure
   }
 
@@ -134,7 +141,7 @@ export class MockDevice {
   api(dir) {
     return {
       dir,
-      name: 'jnc',
+      name: this.name,
       relay: async (method, url, headers = {}, body = '') => {
         this.relayCalls.push({ method, url });
         const r = this.http(method, url, headers, body);
@@ -149,6 +156,12 @@ export class MockDevice {
         if (r.status < 200 || r.status >= 300) return { status: r.status, bytes: 0, complete: false, total: 0 };
         this.sd.set(dest, r.body);
         return { status: r.status, bytes: r.body.length, complete: true, total: r.body.length };
+      },
+      // Like POST /api/crypto: AES-128-CBC; aesdec leaves the padding in place.
+      crypto: async (op, { key, iv, data }) => {
+        const [k, v, d] = [key, iv, data].map((x) => Buffer.from(x, 'base64'));
+        const c = op === 'aesenc' ? createCipheriv('aes-128-cbc', k, v) : createDecipheriv('aes-128-cbc', k, v).setAutoPadding(false);
+        return { data: Buffer.concat([c.update(d), c.final()]).toString('base64') };
       },
       writeFile: async (path, b64) => {
         const text = Buffer.from(b64, 'base64').toString('utf8');
@@ -166,6 +179,10 @@ export class MockDevice {
       async text() { return typeof body === 'string' ? body : JSON.stringify(body); },
       async json() { return typeof body === 'string' ? JSON.parse(body) : body; },
     });
+    if (url.pathname === '/api/status') {
+      if (this.failStatus) return res(503, 'busy');
+      return res(200, this.deviceId && url.searchParams.get('plugin') ? { deviceId: this.deviceId } : {});
+    }
     if (url.pathname === '/download') {
       const p = url.searchParams.get('path');
       return this.sd.has(p) ? res(200, this.sd.get(p)) : res(404, 'not found');

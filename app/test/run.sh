@@ -39,6 +39,13 @@ expect_no_file() {
   if [ -e "$WORK/fs/$1" ]; then echo "FAIL [$CASE] unexpected file: $1"; fails=$((fails + 1)); fi
 }
 
+# secret <file> <key> <value>: the file holds it encrypted, with the desktop runner's device ID.
+secret() {
+  local hex; hex=$(grep -o "\"$2_enc\":\"[0-9a-f]*" "$WORK/fs/app/$1" | sed 's/.*"//')
+  [ "$(printf "$(echo "${hex:32}" | sed 's/../\\x&/g')" | openssl enc -d -aes-128-cbc -K 00112233445566778899aabbccddeeff -iv "${hex:0:32}" 2>/dev/null)" = "jnc1:$3" ] ||
+    { echo "FAIL [$CASE] $1: $2 is not saved encrypted"; fails=$((fails + 1)); }
+}
+
 LIB="$WORK/net/labs.j-novel.club/app/v2/me/library%3Finclude=serie&format=json"
 
 # The app opens on the series list (Part 1 is selected); Confirm opens a series.
@@ -172,8 +179,36 @@ expect_file "J-Novel Club/Héros “Quoted” ’s - Vol_2.epub"
 SETUP='rm "$WORK/fs/app/config.json"' run "sign in on the reader" "cceve@example.com\nsecret\nb"
 expect "Sign in first"
 expect "25 volumes in 6 series."
-grep -q '"email":"eve@example.com","password":"secret"' "$WORK/fs/app/config.json" || { echo "FAIL [$CASE] config.json not saved"; fails=$((fails + 1)); }
-grep -q '"id":"tok123"' "$WORK/fs/app/token.json" || { echo "FAIL [$CASE] token.json not saved"; fails=$((fails + 1)); }
+secret config.json password secret
+secret token.json id tok123
+grep -q '"email":"eve@example.com"' "$WORK/fs/app/config.json" || { echo "FAIL [$CASE] email not saved"; fails=$((fails + 1)); }
+
+# The passwords and the token are encrypted on the card. SEALED ("hunter2") is
+# also read by the web card's test (test/jnc.test.mjs).
+SEALED=0f1e2d3c4b5a69788796a5b4c3d2e1f005f6e7cb3915ccc28a542f6ad99533d9
+OTHER=0f1e2d3c4b5a69788796a5b4c3d2e1f005f6e7cb3915ccc28a542f6ad9953300
+enc_config() {  # enc_config <password_enc> [<optimizer_key_enc>]
+  echo "{\"email\":\"me@example.com\",\"password_enc\":\"$1\",\"server\":\"http://opt.test\",\"optimizer_key_enc\":\"${2:-$1}\",\"use_server\":\"off\",\"buy_with_coins\":\"on\"}" > "$WORK/fs/app/config.json"
+}
+run "plain passwords are encrypted at start" "b" optimizer
+secret config.json optimizer_key k
+grep -qE '"(password|optimizer_key)":' "$WORK/fs/app/config.json" && { echo "FAIL [$CASE] plain password left"; fails=$((fails + 1)); }
+cp "$WORK/fs/app/config.json" "$WORK/before"
+again "b"
+cmp -s "$WORK/before" "$WORK/fs/app/config.json" || { echo "FAIL [$CASE] config.json written again"; fails=$((fails + 1)); }
+
+SETUP='enc_config $SEALED; echo "{\"id\":\"plain\"}" > "$WORK/fs/app/token.json"' run "encrypted sign-in and a plain token" "b"
+expect "25 volumes in 6 series."
+secret config.json password hunter2
+secret token.json id plain
+
+SETUP='enc_config $OTHER' run "another reader's sign-in: asked again, and kept" "ppcnncb"
+expect "can't be read on this reader. Sign in again in Settings."
+expect "Buying with coins is off."
+[ "$(grep -o "$OTHER" "$WORK/fs/app/config.json" | wc -l)" -eq 2 ] || { echo "FAIL [$CASE] encrypted passwords lost"; fails=$((fails + 1)); }
+
+SETUP='enc_config zz' run "damaged password" "b"
+expect "can't be read on this reader."
 
 # An expired token (410) must trigger a new sign-in; here that sign-in is refused, which shows it ran.
 SETUP='echo "{\"id\":\"old\"}" > "$WORK/fs/app/token.json"; echo 410 > "$LIB&skip=0&limit=8.status"; echo 401 > "$WORK/net/labs.j-novel.club/app/v2/auth/login%3Fformat=json.status"' run "expired token signs in again" "b"
@@ -185,7 +220,7 @@ expect_no_file "app/library.idx"
 
 run "optimizer switch" "ppcncb" optimizer
 expect "Downloads now come straight from J-Novel Club."
-grep -q '"optimizer_key":"k","use_server":"off"' "$WORK/fs/app/config.json" ||
+grep -q '"use_server":"off"' "$WORK/fs/app/config.json" ||
   { echo "FAIL [$CASE] optimizer not switched off in config.json"; fails=$((fails + 1)); }
 
 SETUP='f="$WORK/net/opt.test/app/v2/me/library/volume/vol01%3Fformat=json"; mkdir -p "${f%/*}"; echo "{\"error\":\"wrong or missing optimizer password\"}" > "$f"; echo 401 > "$f.status"' run "optimizer password refused" "nnnnncc" optimizer
