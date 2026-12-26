@@ -343,6 +343,14 @@ last_frame | grep -q "Back to the library" && { echo "FAIL [$CASE] Back to the l
 TOUCH=1 BUY=1 run "touch: buying turned off" "t100,76;t100,224;t30,24;"
 expect "Buying with coins is off."
 last_frame | grep -q "Buying with coins is off." && { echo "FAIL [$CASE] message left in the library"; fails=$((fails + 1)); }
+TOUCH=1 run "touch: QR code to get coins" "t100,76;t100,296;"
+last_frame | grep -q "j-novel.club/user/coins" || { echo "FAIL [$CASE] no QR screen"; fails=$((fails + 1)); }
+[ "$(last_frame | grep -c "^fill ")" -gt 150 ] || { echo "FAIL [$CASE] no QR code drawn"; fails=$((fails + 1)); }
+TOUCH=1 run "touch: back arrow leaves the QR code" "t100,76;t100,296;t30,38;"
+last_frame | grep -q "Sign in again" || { echo "FAIL [$CASE] not back in Settings"; fails=$((fails + 1)); }
+run "QR code to get coins, with buttons" "ppcnnnc"
+last_frame | grep -q "j-novel.club/user/coins" || { echo "FAIL [$CASE] no QR screen"; fails=$((fails + 1)); }
+
 TOUCH=1 run "touch: below the settings buttons" "t100,76;t100,600;"
 last_frame | grep -q "Sign in again" || { echo "FAIL [$CASE] Settings was left"; fails=$((fails + 1)); }
 TOUCH=1 run "touch: Refresh button" ""
@@ -426,20 +434,20 @@ printf '\0\0\0\0' | dd of="$WORK/fs/app/update.dat" conv=notrunc status=none  # 
 again "b"
 expect "Checking for app updates"
 lacks "of this app is out"
-again "ppcnnncc"
+again "ppcnnnncc"
 expect "Version 2.1.0 of this app is out."
 installed 2.1.0
 
-SETUP='release 2.0.1' run "update: already the latest" "ppcnnncb"
+SETUP='release 2.0.1' run "update: already the latest" "ppcnnnncb"
 expect "Check for app updates"
 expect "You have 2.0.1"
 expect "You have the latest version, 2.0.1"
 last_frame | grep -q "You have the latest version" && { echo "FAIL [$CASE] message left in the library"; fails=$((fails + 1)); }
 SETUP='release 1.9.9' run "update: never an older version" "b"
 lacks "of this app is out"
-SETUP='release "2.1.0/../x" 2>/dev/null' run "update: a strange version is refused" "ppcnnncb"
+SETUP='release "2.1.0/../x" 2>/dev/null' run "update: a strange version is refused" "ppcnnnncb"
 expect "unexpected answer from GitHub"
-SETUP='release 3.0.0 2' run "update: needs newer firmware" "ppcnnncb"
+SETUP='release 3.0.0 2' run "update: needs newer firmware" "ppcnnnncb"
 expect "3.0.0 is out, but may need newer firmware."
 installed 2.0.1
 
@@ -477,11 +485,11 @@ grep -q old "$WORK/fs/app/plugin.js" || { echo "FAIL [$CASE] plugin.js replaced"
 SETUP='release 2.1.0; rm "$REL/download/v2.1.0/manifest.json"' run "update: half an update is offered again" "cb"
 expect "The update did not finish."
 installed 2.0.1
-SETUP= again "ppcnnnccb"
+SETUP= again "ppcnnnnccb"
 expect "The update did not finish."
 last_frame | grep -q "The update did not finish." || { echo "FAIL [$CASE] unfinished update not shown in the library"; fails=$((fails + 1)); }
 manifest 2.1.0 1 > "$REL/download/v2.1.0/manifest.json"
-again "ppcnnncc"
+again "ppcnnnncc"
 installed 2.1.0
 
 SETUP='release 2.1.0; touch "$REL/download/v2.1.0/app.bin.stall"' run "update: stopped with Back" "cb"
