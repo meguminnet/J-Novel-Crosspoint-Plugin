@@ -51,9 +51,11 @@ npm test                                                    # web card tests
 app/test/screenshots.sh $PWD/dessen                         # README screenshots
 ```
 
-- Commit `app.bin` rebuilt with every change to `app/jnc.c`: CI fails when
-  the committed file differs from the build (the pinned toolchain makes it
-  byte-for-byte reproducible).
+- `app.bin` is not in the repository (`.gitignore`): two pull requests that
+  both rebuilt it always conflicted. Don't commit it. To try a branch on a
+  reader, use the `jnc-plugin` artifact from CI or build it as above; the
+  pinned toolchain gives the same bytes. If merging `main` into an older branch
+  reports a conflict on it, run `git rm app.bin`.
 - Desktop runner: keys `c` Confirm, `b` Back, `p`/`n` Up/Down, text lines for
   keyboard input, `t<x>,<y>;` tap, `T<x>,<y>;` hold. Env: `DESSEN_BOARD=touch|buttons|both`,
   `DESSEN_SCREEN=480x800`, `DESSEN_HINTS=1` (button bar),
@@ -68,18 +70,17 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
 
 ## CI and releases
 
-- `CI` runs on every branch push and pull request: web card tests; app build,
-  `app.bin` match check, app tests. It keeps `app.bin`, `manifest.json` and
-  `plugin.js` as the `jnc-plugin` artifact (same `jnc` folder as the release
-  zip). On pull requests from this repository, one comment links to the
+- `CI` runs on every branch push and pull request: web card tests; app build
+  and app tests. It keeps `app.bin`, `manifest.json` and `plugin.js` as
+  the `jnc-plugin` artifact (same `jnc` folder as the release zip). On pull requests from this repository, one comment links to the
   artifact; each new build updates it.
 - `Release` runs on tags `v*`: the tag must equal `v` + `manifest.json`'s
   version; same checks; uploads `jnc-<version>.zip` (`app.bin`,
   `manifest.json`, `plugin.js`) and the same three files one by one to a
   GitHub release with generated notes. **Publishing a release offers it to
   every reader** (the latest one that is not a draft or pre-release).
-- To release: bump `manifest.json` `version`, rebuild and commit `app.bin`,
-  merge to `main`, then `git tag v<version> && git push origin v<version>`.
+- To release: bump `manifest.json` `version`, merge to `main`, then
+  `git tag v<version> && git push origin v<version>`.
   Or on GitHub: Releases → Draft a new release → tag `v<version>` ("Create
   new tag on publish", target `main`) → Publish; the workflow adds the files to
   that release.

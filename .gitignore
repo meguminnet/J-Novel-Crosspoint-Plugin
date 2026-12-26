@@ -17,3 +17,6 @@ epub-optimizer/cache/
 emulator/
 simulator/
 app/build/
+
+# Built from app/jnc.c; CI and releases carry it
+/app.bin

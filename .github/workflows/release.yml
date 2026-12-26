@@ -31,8 +31,6 @@ jobs:
       - uses: ./.github/actions/dessen-setup
       - name: Build app.bin
         run: make -C app DESSEN="$DESSEN"
-      - name: Committed app.bin matches the source
-        run: git diff --exit-code --stat -- app.bin
       - name: App tests (desktop runner)
         run: make -C app test DESSEN="$DESSEN"
       - name: Package
