@@ -610,13 +610,19 @@ static int rows_per_screen(void) {
 
 // ---------------------------------------------------------------- network
 
+// 0 once connected, -100 with no saved network, or a DSN_ERR_*.
+static int connect_wifi(void) {
+  if (wifiReady) return 0;
+  int w = dsn_wifi_connect();
+  if (w < 0) return w == DSN_ERR_UNAVAILABLE ? -100 : w;
+  wifiReady = 1;
+  return 0;
+}
+
 // Sends one request. Returns the HTTP status (body/bodyLen set) or a DSN_ERR_*.
 static int http(const char *method, const char *url, int auth, int optimizer, const char *payload) {
-  if (!wifiReady) {
-    int w = dsn_wifi_connect();
-    if (w < 0) return w == DSN_ERR_UNAVAILABLE ? -100 : w;  // -100: no saved network
-    wifiReady = 1;
-  }
+  int w = connect_wifi();
+  if (w < 0) return w;
   char head[1024];
   Sb s;
   sb_init(&s, head, sizeof head);
@@ -1691,6 +1697,238 @@ static void confirm_buy(int idx) {
 
 // ---------------------------------------------------------------- settings
 
+// A question with two buttons; the second is selected first. Returns 0 or 1;
+// Back is 0.
+static int choose(const char *title, const char *line, const char *no, const char *yes) {
+  int item = 1;
+  const char *labels[2] = {no, yes};
+  for (;;) {
+    int y = header(title, 0) + 8;
+    text(gutter, y, W - 2 * gutter, bodyLh, line, DSN_FONT_BODY, DSN_ALIGN_LEFT, 5, 0);
+    Choice c;
+    choice_layout(&c, 2, y + 5 * bodyLh + 12);
+    choice_draw(&c, labels, navBar ? -1 : item, 1);
+    hints(no, "Select");
+    dsn_refresh();
+    int e = wait_event(), t = DSN_EV_TYPE(e);
+    if (t == DSN_EV_TAP || t == DSN_EV_LONG_PRESS) {
+      int hit = choice_hit(&c, DSN_EV_X(e), DSN_EV_Y(e));
+      if (hit < 0) continue;
+      return hit;
+    }
+    if (t == DSN_EV_BACK) return 0;
+    if ((t == DSN_EV_PREV || t == DSN_EV_SWIPE_RIGHT) && item > 0) item--;
+    else if ((t == DSN_EV_NEXT || t == DSN_EV_SWIPE_LEFT) && item < 1) item++;
+    else if (t == DSN_EV_CONFIRM) return item;
+  }
+}
+
+// ---------------------------------------------------------------- app updates
+// The latest GitHub release carries manifest.json, plugin.js and app.bin as
+// separate files. The reader keeps the running app in memory, so app.bin can be
+// replaced while it runs. manifest.json is replaced last: until then the
+// installed version stays the old one, and the update is offered again.
+
+#define RELEASES "https://github.com/meguminnet/J-Novel-Crosspoint-Plugin/releases"
+// Raised when app.bin starts to need newer firmware. A release whose
+// manifest.json has a higher app_api isn't installed from here.
+#define APP_API 1
+#define CHECKING_APP "Checking for app updates\xE2\x80\xA6 Please wait."
+#define DAY 86400
+
+static char appVersion[16];  // from manifest.json; "" when it can't be read
+static char newVersion[16];  // the latest release's
+
+// update.dat: when GitHub was last asked, the version last offered, and whether
+// the app has just updated itself.
+static struct {
+  uint32_t asked;
+  char offered[16];
+  uint8_t updated, spare[3];
+} upd;
+
+// Reads MAJOR.MINOR.PATCH. 0 for anything else: the text goes into a URL.
+static int parse_version(const char *v, int out[3]) {
+  for (int k = 0; k < 3; k++) {
+    int n = 0, digits = 0;
+    for (; *v >= '0' && *v <= '9'; v++, digits++) n = n * 10 + *v - '0';
+    if (!digits || digits > 4 || *v != (k < 2 ? '.' : 0)) return 0;
+    out[k] = n;
+    v++;
+  }
+  return 1;
+}
+
+static int newer(const char *a, const char *b) {
+  int x[3], y[3];
+  if (!parse_version(a, x) || !parse_version(b, y)) return 0;
+  for (int k = 0; k < 3; k++)
+    if (x[k] != y[k]) return x[k] > y[k];
+  return 0;
+}
+
+// Reads a manifest in the app's folder. 1 when it has a usable version.
+static int read_manifest(const char *leaf, char version[16], int *api) {
+  char path[128];
+  int v[3];
+  app_path(path, sizeof path, leaf);
+  int n = dsn_fs_read(path, slen(path), resp, RESP_CAP);
+  const char *s = (const char *)resp;
+  version[0] = 0;
+  if (n <= 0) return 0;
+  jstr(s, n, jkey(s, n, 0, "version", 7), version, 16);
+  if (api) {
+    int at = jkey(s, n, 0, "app_api", 7);
+    *api = at < 0 ? 0 : jint(s, n, at);
+  }
+  if (parse_version(version, v)) return 1;
+  version[0] = 0;
+  return 0;
+}
+
+static void load_update(void) {
+  char path[128];
+  app_path(path, sizeof path, "update.dat");
+  if (dsn_fs_read(path, slen(path), &upd, sizeof upd) != (int)sizeof upd) upd.asked = 0, upd.offered[0] = 0, upd.updated = 0;
+  upd.offered[sizeof upd.offered - 1] = 0;
+}
+
+static void save_update(void) {
+  char path[128];
+  app_path(path, sizeof path, "update.dat");
+  dsn_fs_write(path, slen(path), &upd, sizeof upd);
+}
+
+static void delete_file(const char *leaf) {
+  char path[128];
+  app_path(path, sizeof path, leaf);
+  dsn_fs_delete(path, slen(path));
+}
+
+// Asks GitHub for the latest release: 1 when it is newer than this app, else 0
+// with the reason in `status`.
+static int check_update(void) {
+  char path[128];
+  int api, r = connect_wifi();
+  if (r >= 0) {
+    // Kept even when GitHub doesn't answer, so a blocked GitHub costs one wait a day.
+    upd.asked = dsn_time();
+    save_update();
+    app_path(path, sizeof path, "latest.json");
+    r = fetch_file(RELEASES "/latest/download/manifest.json", path);
+  }
+  if (r == DSN_ERR_CANCELLED) dropBack = 1;
+  if (r <= 0) {
+    net_error("Could not check for app updates", r == 0 ? DSN_ERR_IO : r);
+    return 0;
+  }
+  int ok = read_manifest("latest.json", newVersion, &api);
+  delete_file("latest.json");
+  if (!ok) {
+    set_status("Could not check for app updates: unexpected answer from GitHub.", 0);
+    return 0;
+  }
+  if (!newer(newVersion, appVersion)) {
+    set_status("You have the latest version, ", appVersion);
+    return 0;
+  }
+  if (api > APP_API) {
+    set_status(newVersion, " is out, but may need newer firmware. Update the reader, then copy it to the card by hand.");
+    return 0;
+  }
+  return 1;
+}
+
+// Saves one of the release's files. For app.bin, checks that it is an app.
+static int fetch_release(const char *leaf, const char *dest) {
+  char url[200], path[128];
+  unsigned char h[4];
+  Sb s;
+  sb_init(&s, url, sizeof url);
+  sb_add(&s, RELEASES "/download/v");
+  sb_add(&s, newVersion);
+  sb_add(&s, "/");
+  sb_add(&s, leaf);
+  app_path(path, sizeof path, dest);
+  int r = fetch_file(url, path);
+  if (r <= 0) return r == 0 ? DSN_ERR_IO : r;
+  if (seq(leaf, "app.bin") && (dsn_fs_read_at(path, slen(path), 0, h, 4) != 4 || rd32(h) != DSN_MAGIC)) return DSN_ERR_FORMAT;
+  return r;
+}
+
+// Installs newVersion and restarts the app. Returns only when that failed,
+// with the reason in `status`.
+static void install_update(void) {
+  char line[80], path[128];
+  Sb s;
+  sb_init(&s, line, sizeof line);
+  sb_add(&s, "Getting version ");
+  sb_add(&s, newVersion);
+  sb_add(&s, " from GitHub\xE2\x80\xA6");
+  busy("Updating the app", line, "This takes a moment. Keep the reader on. The app restarts by itself.");
+
+  // A trial download first: a missing file or a bad connection shows here,
+  // before anything is replaced.
+  int r = fetch_release("app.bin", "app.new"), changed = 0;
+  delete_file("app.new");
+  if (r > 0) r = fetch_release("plugin.js", "plugin.js"), changed = r > 0;
+  if (r > 0) {
+    r = fetch_release("app.bin", "app.bin");
+    // The new file is no app: the old one is gone, so try hard to get it.
+    for (int i = 0; r == DSN_ERR_FORMAT && i < 3; i++) r = fetch_release("app.bin", "app.bin");
+  }
+  if (r == DSN_ERR_FORMAT && changed) {
+    set_status("The update is damaged. Before you close the app, update again from Settings.", 0);
+    return;
+  }
+  if (r > 0) r = fetch_release("manifest.json", "manifest.json");
+  if (r <= 0) {
+    if (r == DSN_ERR_CANCELLED) dropBack = 1;
+    if (r == DSN_ERR_FORMAT) set_status("The app was not updated: the download is damaged.", 0);
+    else net_error(changed ? "The update did not finish. Update again from Settings" : "The app was not updated", r);
+    return;
+  }
+  upd.updated = 1;
+  save_update();
+  app_path(path, sizeof path, "app.bin");
+  dsn_open_app(path, slen(path));
+  set_status("Updated. Close the app and open it again.", 0);
+}
+
+// Offers newVersion, and installs it on "Update now".
+static void offer_update(void) {
+  char line[200];
+  Sb s;
+  scopy(upd.offered, sizeof upd.offered, newVersion, slen(newVersion));
+  save_update();
+  status[0] = 0;
+  sb_init(&s, line, sizeof line);
+  sb_add(&s, "Version ");
+  sb_add(&s, newVersion);
+  sb_add(&s, " of this app is out. You have ");
+  sb_add(&s, appVersion);
+  sb_add(&s, ". Your sign-in, settings and library are kept.");
+  if (choose("App update", line, "Later", "Update now")) install_update();
+  else set_status("To update later: Settings, Check for app updates.", 0);
+}
+
+// At start, at most once a day and only once connected; each version is
+// offered once. A clock that isn't set can't tell the day: Settings still can.
+static int update_due(void) {
+  uint32_t now = dsn_time();
+  return wifiReady && appVersion[0] && now > 1600000000u && (now < upd.asked || now - upd.asked >= DAY);
+}
+
+static void daily_update_check(void) {
+  char was[sizeof status];
+  scopy(was, sizeof was, status, slen(status));
+  set_status(CHECKING_APP, 0);
+  draw_list();
+  int found = check_update();
+  scopy(status, sizeof status, was, slen(was));
+  if (found && !seq(newVersion, upd.offered)) offer_update();
+}
+
 static int ask(const char *prompt, char *out, int cap) {
   char buf[160];
   int n = dsn_text_input(prompt, slen(prompt), buf, sizeof buf);
@@ -1705,11 +1943,12 @@ static void apply_optimizer(int on) {
 
 // Returns 1 when the library should be reloaded.
 static int settings(void) {
+  enum { SIGN_IN, OPTIMIZER, BUYING, UPDATE, LEAVE, ITEMS };
   int item = 0;
   status[0] = 0;
   for (;;) {
-    const char *items[4];
-    char signedIn[200], opt[80];
+    const char *items[ITEMS];
+    char signedIn[200], opt[80], update[64];
     Sb s;
     sb_init(&s, signedIn, sizeof signedIn);
     sb_add(&s, cfg.email[0] ? "Sign in again (" : "Sign in to J-Novel Club");
@@ -1717,12 +1956,16 @@ static int settings(void) {
     sb_init(&s, opt, sizeof opt);
     sb_add(&s, "Optimizer server: ");
     sb_add(&s, !cfg.server[0] ? "not set up (web page)" : viaServer() ? "on" : "off");
-    items[0] = signedIn;
-    items[1] = opt;
-    items[2] = buyOn() ? "Buying with coins: on" : "Buying with coins: off (web page)";
-    items[3] = "Back to the library";
+    sb_init(&s, update, sizeof update);
+    sb_add(&s, "Check for app updates");
+    if (appVersion[0]) sb_add(&s, " (you have "), sb_add(&s, appVersion), sb_add(&s, ")");
+    items[SIGN_IN] = signedIn;
+    items[OPTIMIZER] = opt;
+    items[UPDATE] = update;
+    items[BUYING] = buyOn() ? "Buying with coins: on" : "Buying with coins: off (web page)";
+    items[LEAVE] = "Back to the library";
     int y = header("Settings and account", 0) + 8, h = actionHeight();
-    for (int i = 0; i < 4; i++, y += h) {
+    for (int i = 0; i < ITEMS; i++, y += h) {
       if (i == item && !navBar) dsn_fill_round(gutter - 12, y + 2, W - 2 * gutter + 24, h - 4, DSN_LIGHT_GRAY, 14, DSN_CORNERS_ALL);
       text(gutter, y + 8, W - 2 * gutter, bodyLh, items[i], DSN_FONT_BODY, DSN_ALIGN_LEFT, 1, 0);
     }
@@ -1737,16 +1980,25 @@ static int settings(void) {
     if (t == DSN_EV_TAP) {
       int top = header("Settings and account", 0) + 8;  // same layout as drawn
       int y0 = DSN_EV_Y(e);
-      if (y0 < top || y0 >= top + 4 * h) continue;
+      if (y0 < top || y0 >= top + ITEMS * h) continue;
       item = (y0 - top) / h;
       t = DSN_EV_CONFIRM;
     }
     if (t == DSN_EV_BACK) return 0;
     if (t == DSN_EV_PREV && item > 0) item--;
-    else if (t == DSN_EV_NEXT && item < 3) item++;
+    else if (t == DSN_EV_NEXT && item < LEAVE) item++;
     else if (t == DSN_EV_CONFIRM) {
-      if (item == 3) return 0;
-      if (item == 2) {
+      if (item == LEAVE) return 0;
+      if (item == UPDATE) {
+        if (!appVersion[0]) {
+          set_status("Can't tell this app's version: its manifest.json can't be read.", 0);
+          continue;
+        }
+        busy_back("App updates", "Asking GitHub for the latest version\xE2\x80\xA6", 0, "Stop");
+        if (check_update()) offer_update();
+        continue;
+      }
+      if (item == BUYING) {
         // Only turned off here; turning it on takes the web page.
         if (!buyOn()) {
           set_status("Turn buying with coins on from the reader's web page, Settings.", 0);
@@ -1757,7 +2009,7 @@ static int settings(void) {
         }
         continue;
       }
-      if (item == 0) {
+      if (item == SIGN_IN) {
         char email[128], password[128];
         if (!ask("J-Novel Club email", email, sizeof email)) continue;
         if (!ask("J-Novel Club password", password, sizeof password)) continue;
@@ -1771,7 +2023,7 @@ static int settings(void) {
           return 1;
         }
         load_config();  // keep the saved login when the new one fails
-      } else if (item == 1) {
+      } else if (item == OPTIMIZER) {
         if (!cfg.server[0]) {
           set_status("Set up the optimizer server on the reader's web page first.", 0);
         } else if (!viaServer() && !cfg.optimizer_key[0]) {
@@ -1829,33 +2081,13 @@ static void save_later(void) {
 
 // New purchases were found at start: read the library now or later.
 static int ask_update(void) {
-  int item = 1;
   char line[220];
   Sb s;
   sb_init(&s, line, sizeof line);
   sb_add(&s, "You bought volumes since the library was last read. Reading it again takes a while for ");
   sb_int(&s, volCount);
   sb_add(&s, " volumes, and the screen doesn't respond until it ends.");
-  const char *labels[2] = {"Later", "Update now"};
-  for (;;) {
-    int y = header("New purchases", 0) + 8;
-    text(gutter, y, W - 2 * gutter, bodyLh, line, DSN_FONT_BODY, DSN_ALIGN_LEFT, 5, 0);
-    Choice c;
-    choice_layout(&c, 2, y + 5 * bodyLh + 12);
-    choice_draw(&c, labels, navBar ? -1 : item, 1);
-    hints("Later", "Select");
-    dsn_refresh();
-    int e = wait_event(), t = DSN_EV_TYPE(e);
-    if (t == DSN_EV_TAP || t == DSN_EV_LONG_PRESS) {
-      int hit = choice_hit(&c, DSN_EV_X(e), DSN_EV_Y(e));
-      if (hit < 0) continue;
-      return hit;
-    }
-    if (t == DSN_EV_BACK) return 0;
-    if ((t == DSN_EV_PREV || t == DSN_EV_SWIPE_RIGHT) && item > 0) item--;
-    else if ((t == DSN_EV_NEXT || t == DSN_EV_SWIPE_LEFT) && item < 1) item++;
-    else if (t == DSN_EV_CONFIRM) return item;
-  }
+  return choose("New purchases", line, "Later", "Update now");
 }
 
 static void refresh_library(void) {
@@ -1885,6 +2117,8 @@ int main(void) {
   if (dsn_fs_app_dir(appDir, sizeof appDir) < 0) appDir[0] = 0;
   load_config();
   load_token();
+  read_manifest("manifest.json", appVersion, 0);
+  load_update();
   load_cache();
   limit = rows_per_screen();
   haveDestDir = dsn_fs_list(destDir, slen(destDir), resp, 4) != DSN_ERR_IO;
@@ -1910,6 +2144,13 @@ int main(void) {
   } else {
     set_status("Sign in first: open Settings.", 0);
     show(SERIES, 0, 0);
+  }
+  if (upd.updated) {
+    upd.updated = 0;
+    save_update();
+    set_status("The app is updated to version ", appVersion);
+  } else if (update_due()) {
+    daily_update_check();
   }
 
   for (;;) {

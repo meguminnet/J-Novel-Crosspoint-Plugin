@@ -76,6 +76,10 @@ write(os.path.join(JNC, "me?format=json"), json.dumps({"coins": 1598}))
 write(os.path.join(fs, "app", "config.json"), json.dumps({
     "email": "reader@example.com", "password": "pw", "server": "", "optimizer_key": "", "use_server": "off",
     "buy_with_coins": "on"}))
+write(os.path.join(fs, "app", "manifest.json"), json.dumps({"version": "2.0.1", "app_api": 1}))
+if os.environ.get("RELEASE"):  # a newer version on GitHub
+    write(os.path.join(net, "github.com", "meguminnet", "J-Novel-Crosspoint-Plugin", "releases", "latest", "download",
+                       "manifest.json"), json.dumps({"version": os.environ["RELEASE"], "app_api": 1}))
 os.makedirs(os.path.join(fs, "J-Novel Club"), exist_ok=True)
 for b in books:
     if b["volume"]["number"] <= 2 and "Arifureta" in b["volume"]["title"]:

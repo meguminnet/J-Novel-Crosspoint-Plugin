@@ -13,11 +13,11 @@ A CrossPoint e-reader plugin with two parts:
 - **`plugin.js`**: a card on the reader's web page (CrossPoint web UI,
   `CrossPoint.registerPlugin`). Settings, the full-library page, the
   "buy with coins" switch.
-- **`manifest.json`**: title, description, author, `version`. The firmware
+- **`manifest.json`**: title, description, author, `version`, `app_api` (see App updates). The firmware
   lists the plugin from it (there is no `device.json` any more).
 
-Firmware: upstream crosspoint-reader PR 4559 (dessen runtime), not merged as
-of 2026-12. Firmware without dessen cannot run the plugin; the old
+Firmware: upstream crosspoint-reader PR 4559 (dessen runtime), merged into
+`develop` on 2026-12-25; not in the 2.1.0 release. Firmware without dessen cannot run the plugin; the old
 `device.json` list was removed on purpose.
 
 ## Repository layout
@@ -63,8 +63,8 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
   characters the runner escapes written as `%3F` etc.; `<file>.status` sets the
   HTTP status. The runner ignores the method, so POST fixtures are plain files.
 - App memory: 96 KB (`APP_MEM`) including an 8 KB stack. Check
-  `riscv32-esp-elf-size app/build/jnc.elf` after adding buffers (about 72 KB
-  used at 2.0.0).
+  `riscv32-esp-elf-size app/build/jnc.elf` after adding buffers (about 80 KB
+  plus the stack used with app updates).
 
 ## CI and releases
 
@@ -72,11 +72,13 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
   `app.bin` match check, app tests.
 - `Release` runs on tags `v*`: the tag must equal `v` + `manifest.json`'s
   version; same checks; uploads `jnc-<version>.zip` (`app.bin`,
-  `manifest.json`, `plugin.js`) to a GitHub release with generated notes.
+  `manifest.json`, `plugin.js`) and the same three files one by one to a
+  GitHub release with generated notes. **Publishing a release offers it to
+  every reader** (the latest one that is not a draft or pre-release).
 - To release: bump `manifest.json` `version`, rebuild and commit `app.bin`,
   merge to `main`, then `git tag v<version> && git push origin v<version>`.
   Or on GitHub: Releases → Draft a new release → tag `v<version>` ("Create
-  new tag on publish", target `main`) → Publish; the workflow adds the zip to
+  new tag on publish", target `main`) → Publish; the workflow adds the files to
   that release.
 
 ## Working agreement
@@ -112,7 +114,8 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
 ### Screens and input
 
 Modes `SERIES` (library by series), `VOLUMES` (a series), `BUY` (volumes not
-owned), plus modal loops: `settings()`, `confirm_buy()`, `ask_update()`, and
+owned), plus modal loops: `settings()`, `confirm_buy()`, `choose()` (new
+purchases, app updates), and
 `busy()` full-screen notes before blocking calls.
 
 - List screens: header, a row of outlined action buttons (Settings / Refresh
@@ -147,6 +150,28 @@ owned), plus modal loops: `settings()`, `confirm_buy()`, `ask_update()`, and
   time) so it asks only once per library read; a refresh deletes it.
 - Library pages are requested 8 at a time, halved while an answer doesn't fit
   the 24 KB response buffer.
+
+### App updates
+
+- Source: `RELEASES` (GitHub releases of `J-Novel-Crosspoint-Plugin`).
+  `check_update()` saves `latest/download/manifest.json` as `latest.json` with
+  `dsn_fetch_to_sd` (it follows GitHub's redirects; `dsn_net_request` doesn't)
+  and compares `version` with the installed `manifest.json`'s.
+- `install_update()` gets the files from `download/v<version>/`: `app.bin` as
+  `app.new` first (a trial, deleted: nothing has changed if it fails), then
+  `plugin.js`, `app.bin`, and `manifest.json` **last**, so an unfinished update
+  is offered again. Then `dsn_open_app()` restarts it. Replacing `app.bin` is
+  safe: the firmware runs it from memory, and swaps a file only once its
+  download is complete. Apps can't rename or copy files.
+- `app_api` in `manifest.json` = `APP_API` in `jnc.c` (tested). Raise both when
+  `app.bin` starts to need newer firmware: older apps then won't install it.
+  The app can't read the firmware's version.
+- A new file in the plugin folder must be added to `install_update()` and
+  `release.yml`; versions already out won't fetch it.
+- `update.dat`: u32 time GitHub was last asked (kept on failure too, so a
+  blocked GitHub costs one wait a day), the version last offered (16 bytes),
+  "just updated" byte, 3 spare. With the clock unset, there is no daily check.
+- The firmware doesn't check TLS certificates, so neither do updates.
 
 ### Other files
 
@@ -196,7 +221,7 @@ novels 799 coins since October 2025 (1 coin = US$0.01).
 
 ## Open issues and ideas
 
-- Real-device checks still wanted: buy flow against the real store, the
+- Real-device checks still wanted: an app update from GitHub, buy flow against the real store, the
   series aggregate size, `volume.publishing` in real library answers.
 - Download progress needs firmware (`CrosspointServices` passes no progress to
   `downloadToFile`).
