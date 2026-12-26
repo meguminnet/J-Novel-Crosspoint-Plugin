@@ -2057,7 +2057,7 @@ static void apply_optimizer(int on) {
   scopy(cfg.use_server, sizeof cfg.use_server, on ? "on" : "off", on ? 2 : 3);
 }
 
-enum { SIGN_IN, OPTIMIZER, BUYING, UPDATE, LEAVE, SETTINGS_ITEMS };
+enum { SIGN_IN, OPTIMIZER, BUYING, COINS, UPDATE, LEAVE, SETTINGS_ITEMS };
 
 // One settings button: its label, a smaller second line, and an on/off switch
 // (-1 for none).
@@ -2077,6 +2077,9 @@ static void setting_label(int i, const char **label, char *sub, int cap, int *on
     *label = "Buying with coins";
     if (buyOn()) *on = 1;
     sb_add(&s, buyOn() ? "Turning it on needs the web page" : "Off. Turn on from the reader's web page.");
+  } else if (i == COINS) {
+    *label = "Get more coins";
+    sb_add(&s, "QR code for your phone");
   } else if (i == UPDATE) {
     *label = "Check for app updates";
     if (appVersion[0]) sb_add(&s, "You have "), sb_add(&s, appVersion);
@@ -2115,13 +2118,54 @@ static void draw_settings(int item, int items, int *top, int *step) {
     if (sel) dsn_fill_round(gutter, y, W - 2 * gutter, h, DSN_BLACK, 14, DSN_CORNERS_ALL);
     else dsn_stroke(gutter, y, W - 2 * gutter, h, DSN_BLACK, 2, 14, DSN_CORNERS_ALL);
     if (on >= 0) w -= draw_switch(W - gutter - 16, y + h / 2, on, sel) + 12;
-    int ty = y + (h - (sub[0] ? two : bodyLh)) / 2;
+    int oneLine = h < two;  // a low screen: the second line goes to the right of the label
+    int ty = y + (h - (sub[0] && !oneLine ? two : bodyLh)) / 2;
     text(gutter + 16, ty, w, bodyLh, label, DSN_FONT_BODY, DSN_ALIGN_LEFT, 1, DSN_TEXT_BOLD | inv);
-    if (sub[0]) text(gutter + 16, ty + bodyLh, w, smallLh, sub, DSN_FONT_SMALL, DSN_ALIGN_LEFT, 1, inv);
+    if (sub[0] && oneLine) {
+      int lw = (int)(dsn_measure_text(label, slen(label), DSN_FONT_BODY, DSN_TEXT_BOLD) >> 16) + 16;
+      text(gutter + 16 + lw, y + (h - smallLh) / 2, w - lw, smallLh, sub, DSN_FONT_SMALL, DSN_ALIGN_RIGHT, 1, inv);
+    } else if (sub[0]) {
+      text(gutter + 16, ty + bodyLh, w, smallLh, sub, DSN_FONT_SMALL, DSN_ALIGN_LEFT, 1, inv);
+    }
   }
   if (status[0]) text(gutter, y, W - 2 * gutter, smallLh, status, DSN_FONT_SMALL, DSN_ALIGN_LEFT, 2, 0);
   hints("Back", "Select");
   dsn_refresh();
+}
+
+// The QR code of COINS_URL: version 3, error correction Q, one row per number
+// with the leftmost module in bit 28. To change the URL, make a new table:
+// segno.make(url, error="q", mode="byte", micro=False).matrix (Python).
+#define COINS_URL "j-novel.club/user/coins"
+#define QR_SIZE 29
+static const uint32_t coinsQr[QR_SIZE] = {
+    0x1fd13f7f, 0x10468941, 0x174ef65d, 0x174bc85d, 0x175a6f5d, 0x10527941, 0x1fd5557f, 0x00034100,
+    0x0fe97a31, 0x0b1cff7d, 0x0c74b9f0, 0x0403a3fa, 0x1a58daaf, 0x17b0fadb, 0x1cd0e4a0, 0x13bfb259,
+    0x0cfc2a2e, 0x148966fb, 0x13726868, 0x1515e669, 0x135ba9f5, 0x00154d1b, 0x1fd4eb50, 0x105bf71b,
+    0x175609fd, 0x175ca3a0, 0x1759b3f6, 0x1059c312, 0x1fc76a14,
+};
+
+// Coins are bought on the phone: the reader only shows where.
+static void show_coins(void) {
+  for (;;) {
+    int y = header("Get more coins", 0) + 8, w = W - 2 * gutter;
+    text(gutter, y, w, bodyLh, "Scan this with your phone to buy coins on J-Novel Club.", DSN_FONT_BODY, DSN_ALIGN_LEFT, 2, 0);
+    y += 2 * bodyLh + 4;
+    // Whole pixels per module, with the 4 empty modules a QR code needs around it.
+    int room = H - hintH - 12 - smallLh - y, m = (room < w ? room : w) / (QR_SIZE + 8);
+    if (m > 12) m = 12;
+    int side = m * QR_SIZE, x0 = (W - side) / 2, y0 = y + (room - side) / 2;
+    for (int r = 0; r < QR_SIZE; r++)
+      for (int c = 0; c < QR_SIZE; c++) {
+        int from = c;
+        while (c < QR_SIZE && (coinsQr[r] >> (QR_SIZE - 1 - c) & 1)) c++;
+        if (c > from) dsn_fill(x0 + from * m, y0 + r * m, (c - from) * m, m, DSN_BLACK);
+      }
+    text(gutter, y + room, w, smallLh, COINS_URL, DSN_FONT_SMALL, DSN_ALIGN_CENTER, 1, 0);
+    hints("Back", "");
+    dsn_refresh();
+    if (DSN_EV_TYPE(wait_event()) == DSN_EV_BACK) return;
+  }
 }
 
 // Leaving Settings: its messages stay behind, except an update to finish.
@@ -2160,6 +2204,11 @@ static int settings(void) {
         }
         busy_back("App updates", "Asking GitHub for the latest version\xE2\x80\xA6", 0, "Stop");
         if (check_update()) offer_update();
+        continue;
+      }
+      if (item == COINS) {
+        status[0] = 0;
+        show_coins();
         continue;
       }
       if (item == BUYING) {
