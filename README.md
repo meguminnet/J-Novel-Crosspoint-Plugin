@@ -65,6 +65,12 @@ doesn't respond until it's done. Up to 1,700 volumes are kept.
   to see its volumes in order, with the date each came out (or comes out).
 - **Settings** and **Refresh library** are the two buttons at the top.
   Refresh shows when the library was last read.
+- In Settings, sign in again, turn the optimizer server on or off, turn
+  buying with coins off, or check for app updates. The whole box is the button:
+
+  <img src="docs/screenshots/settings-touch.png" width="240" alt="Settings (touch)">
+  <img src="docs/screenshots/settings-buttons.png" width="240" alt="Settings (buttons)">
+
 - Open a volume to download it to the `/J-Novel Club/` folder. Volumes already
   there are marked **On reader** and open straight away. **Preorder** volumes
   can be downloaded once they're out.

@@ -259,6 +259,17 @@ last_frame | grep -q "Refresh library" || { echo "FAIL [$CASE] back arrow did no
 # The two action buttons share a row (y 50-102): taps pick by x.
 TOUCH=1 run "touch: Settings button" "t100,76;"
 last_frame | grep -q "Sign in again" || { echo "FAIL [$CASE] Settings did not open"; fails=$((fails + 1)); }
+# Settings buttons: Sign in again (y 50-110), then one every 72 px.
+TOUCH=1 run "touch: optimizer switch" "t100,76;t440,152;" optimizer
+last_frame | grep -q "Downloads now come straight from J-Novel Club." || { echo "FAIL [$CASE] a tap on the switch did nothing"; fails=$((fails + 1)); }
+last_frame | grep -q "Back to the library" && { echo "FAIL [$CASE] Back to the library shown beside the back arrow"; fails=$((fails + 1)); }
+[ "$(grep -o "^text [0-9]*,[0-9]* Optimizer server$" "$WORK/out" | sort -u | wc -l)" -eq 1 ] ||
+  { echo "FAIL [$CASE] the buttons moved"; fails=$((fails + 1)); }
+TOUCH=1 BUY=1 run "touch: buying turned off" "t100,76;t100,224;t30,24;"
+expect "Buying with coins is off."
+last_frame | grep -q "Buying with coins is off." && { echo "FAIL [$CASE] message left in the library"; fails=$((fails + 1)); }
+TOUCH=1 run "touch: below the settings buttons" "t100,76;t100,600;"
+last_frame | grep -q "Sign in again" || { echo "FAIL [$CASE] Settings was left"; fails=$((fails + 1)); }
 TOUCH=1 run "touch: Refresh button" ""
 TOUCH=1 again "t350,94;"
 expect "Reading your library"
@@ -348,8 +359,10 @@ expect "Version 2.1.0 of this app is out."
 installed 2.1.0
 
 SETUP='release 2.0.1' run "update: already the latest" "ppcnnncb"
-expect "Check for app updates (you have 2.0.1)"
+expect "Check for app updates"
+expect "You have 2.0.1"
 expect "You have the latest version, 2.0.1"
+last_frame | grep -q "You have the latest version" && { echo "FAIL [$CASE] message left in the library"; fails=$((fails + 1)); }
 SETUP='release 1.9.9' run "update: never an older version" "b"
 lacks "of this app is out"
 SETUP='release "2.1.0/../x" 2>/dev/null' run "update: a strange version is refused" "ppcnnncb"
@@ -374,6 +387,9 @@ grep -q old "$WORK/fs/app/plugin.js" || { echo "FAIL [$CASE] plugin.js replaced"
 SETUP='release 2.1.0; rm "$REL/download/v2.1.0/manifest.json"' run "update: half an update is offered again" "cb"
 expect "The update did not finish."
 installed 2.0.1
+SETUP= again "ppcnnnccb"
+expect "The update did not finish."
+last_frame | grep -q "The update did not finish." || { echo "FAIL [$CASE] unfinished update not shown in the library"; fails=$((fails + 1)); }
 manifest 2.1.0 1 > "$REL/download/v2.1.0/manifest.json"
 again "ppcnnncc"
 installed 2.1.0

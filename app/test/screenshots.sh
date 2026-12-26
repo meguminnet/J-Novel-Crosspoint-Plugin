@@ -31,6 +31,7 @@ shot series-touch.png touch "c"
 shot buy-list-touch.png touch "nnncc"
 shot buy-confirm-touch.png touch "nnnccct240,720;"
 shot buy-confirm-buttons.png buttons "nnnccc"
+shot settings-touch.png touch "ppc"
 shot settings-buttons.png buttons "ppc"
 shot new-purchases-buttons.png buttons "" new
 RELEASE=2.2.0 shot app-update-touch.png touch "ppcnnnc"
