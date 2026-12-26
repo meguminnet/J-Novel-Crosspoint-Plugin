@@ -1,7 +1,7 @@
 # Tests the web card, builds app.bin and runs the app against a fake
-# J-Novel Club in dessen's desktop runner. Also checks that the committed
-# app.bin is the one the source builds. The plugin's files are kept as an
-# artifact, and a comment on the pull request links to it.
+# J-Novel Club in dessen's desktop runner. app.bin is not in the repository:
+# the plugin's files are kept as an artifact, and a comment on the pull request
+# links to it.
 name: CI
 
 on:
@@ -32,12 +32,6 @@ jobs:
       - uses: ./.github/actions/dessen-setup
       - name: Build app.bin
         run: make -C app DESSEN="$DESSEN"
-      - name: Committed app.bin matches the source
-        run: |
-          if ! git diff --quiet -- app.bin; then
-            echo "::error file=app.bin::app.bin is out of date: run 'make -C app' and commit app.bin"
-            exit 1
-          fi
       - name: App tests (desktop runner)
         run: make -C app test DESSEN="$DESSEN"
       - name: Package
