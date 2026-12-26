@@ -71,9 +71,10 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
 ## CI and releases
 
 - `CI` runs on every branch push and pull request: web card tests; app build
-  and app tests. It keeps `app.bin`, `manifest.json` and `plugin.js` as
-  the `jnc-plugin` artifact (same `jnc` folder as the release zip). On pull requests from this repository, one comment links to the
-  artifact; each new build updates it.
+  and app tests. It keeps `app.bin`, `manifest.json` and `plugin.js` as the
+  `jnc-plugin` artifact (same `jnc` folder as the release zip). On pull
+  requests from this repository, one comment links to the artifact; each new
+  build updates it.
 - `Release` runs on tags `v*`: the tag must equal `v` + `manifest.json`'s
   version; same checks; uploads `jnc-<version>.zip` (`app.bin`,
   `manifest.json`, `plugin.js`) and the same three files one by one to a
@@ -137,10 +138,16 @@ purchases, app updates), and
   Next page buttons, thin row separators, no selection highlight.
 - `settings()`: one large outlined button per setting (label, small second line,
   a switch where the setting can be changed here), the status right below them.
+  When the buttons are too low for two lines (800x480 with a button bar), the
+  second line goes to the right of the label.
   "Back to the library" is left out when `navBar` shows the back arrow. Its
   messages are cleared on leaving, except an unfinished update (`updateNote`).
 - `Choice` helpers draw one or two large buttons (side by side, stacked below
   600 px wide), at least `min_touch` tall; the selected one is black.
+- `show_coins()` (Settings, Get more coins): a QR code of
+  `https://j-novel.club/user/coins`, for the phone. The code is a fixed table
+  (`coinsQr`); the comment above it says how to make a new one. Shown whether
+  or not buying is on.
 - Buy confirmation: buttons boards start on **Don't buy** (Down, then
   Confirm, buys). Touch: a tap on Buy only selects it; a second tap or a hold
   (`DSN_EV_LONG_PRESS`, touch only; buttons have no hold event) buys.

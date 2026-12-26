@@ -66,7 +66,8 @@ doesn't respond until it's done. Up to 1,700 volumes are kept.
 - **Settings** and **Refresh library** are the two buttons at the top.
   Refresh shows when the library was last read.
 - In Settings, sign in again, turn the optimizer server on or off, turn
-  buying with coins off, or check for app updates. The whole box is the button:
+  buying with coins off, get a QR code to buy more coins, or check for app
+  updates. The whole box is the button:
 
   <img src="docs/screenshots/settings-touch.png" width="240" alt="Settings (touch)">
   <img src="docs/screenshots/settings-buttons.png" width="240" alt="Settings (buttons)">
@@ -125,7 +126,14 @@ confirm). You can turn it off again from the reader's Settings.
 
 Good to know:
 
-- Coins can only be bought on j-novel.club; the app never buys coins.
+- Coins can only be bought on j-novel.club; the app never buys coins. To top
+  up, open **Settings → Get more coins** and scan the QR code with your phone.
+  It opens [j-novel.club/user/coins](https://j-novel.club/user/coins), where you
+  may need to sign in. The new coins show the next time you open a volume to
+  buy.
+
+  <img src="docs/screenshots/get-coins-touch.png" width="240" alt="QR code to buy coins on your phone">
+
 - Spent coins can't be given back from the reader; refunds are up to J-Novel
   Club.
 - If the connection drops while buying, the app can't tell whether the
