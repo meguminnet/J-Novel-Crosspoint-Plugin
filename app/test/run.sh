@@ -304,4 +304,85 @@ grep -q '"buy_with_coins":"on"' "$WORK/fs/app/config.json" && { echo "FAIL [$CAS
 BUY=1 SETUP='rm "$WORK/fs/app/config.json"' run "sign-in on the reader keeps buying off" "cceve@example.com\nsecret\nb"
 grep -q '"buy_with_coins":"off"' "$WORK/fs/app/config.json" || { echo "FAIL [$CASE] buy_with_coins missing"; fails=$((fails + 1)); }
 
+# App updates from GitHub releases. REL holds the fake release: installed 2.0.1.
+REL="$WORK/net/github.com/meguminnet/J-Novel-Crosspoint-Plugin/releases"
+manifest() { echo "{\"title\": \"J-Novel Club\", \"version\": \"$1\", \"app_api\": $2}"; }
+release() {  # release <version> [app_api]: publish it, with 2.0.1 installed
+  mkdir -p "$REL/latest/download" "$REL/download/v$1"
+  manifest 2.0.1 1 > "$WORK/fs/app/manifest.json"
+  echo old > "$WORK/fs/app/plugin.js"
+  manifest "$1" "${2:-1}" | tee "$REL/latest/download/manifest.json" > "$REL/download/v$1/manifest.json"
+  echo new > "$REL/download/v$1/plugin.js"
+  cp "$APP" "$REL/download/v$1/app.bin"
+}
+installed() {  # installed <version>: manifest.json's, and the plugin.js that goes with it
+  grep -qF "\"$1\"" "$WORK/fs/app/manifest.json" || { echo "FAIL [$CASE] version $1 not installed"; fails=$((fails + 1)); }
+}
+lacks() {  # lacks <text the screen trace must not contain>
+  if grep -qF -- "$1" "$WORK/out"; then echo "FAIL [$CASE] screen has: $1"; fails=$((fails + 1)); fi
+}
+
+SETUP='release 2.0.10' run "update: offered at start and installed" "c"
+expect "Checking for app updates"
+expect "Version 2.0.10 of this app is out. You have 2.0.1."
+expect "[launch app /app/app.bin]"
+installed 2.0.10
+cmp -s "$APP" "$WORK/fs/app/app.bin" || { echo "FAIL [$CASE] app.bin not saved"; fails=$((fails + 1)); }
+grep -q new "$WORK/fs/app/plugin.js" || { echo "FAIL [$CASE] plugin.js not saved"; fails=$((fails + 1)); }
+expect_no_file "app/app.new"
+expect_no_file "app/latest.json"
+again "b"
+expect "The app is updated to version 2.0.10"
+again "b"
+lacks "The app is updated"
+
+SETUP='release 2.1.0' run "update: Later is asked once" "pcb"
+expect "To update later: Settings, Check for app updates."
+installed 2.0.1
+printf '\0\0\0\0' | dd of="$WORK/fs/app/update.dat" conv=notrunc status=none  # a day later
+again "b"
+expect "Checking for app updates"
+lacks "of this app is out"
+again "ppcnnncc"
+expect "Version 2.1.0 of this app is out."
+installed 2.1.0
+
+SETUP='release 2.0.1' run "update: already the latest" "ppcnnncb"
+expect "Check for app updates (you have 2.0.1)"
+expect "You have the latest version, 2.0.1"
+SETUP='release 1.9.9' run "update: never an older version" "b"
+lacks "of this app is out"
+SETUP='release "2.1.0/../x" 2>/dev/null' run "update: a strange version is refused" "ppcnnncb"
+expect "unexpected answer from GitHub"
+SETUP='release 3.0.0 2' run "update: needs newer firmware" "ppcnnncb"
+expect "3.0.0 is out, but may need newer firmware."
+installed 2.0.1
+
+SETUP='release 2.1.0; rm "$REL/latest/download/manifest.json"' run "update: GitHub does not answer" "b"
+expect "Checking for app updates"
+last_frame | grep -q "app updates" && { echo "FAIL [$CASE] a failed daily check is left on screen"; fails=$((fails + 1)); }
+again "b"
+lacks "Checking for app updates"
+
+SETUP='release 2.1.0; echo "<html>" > "$REL/download/v2.1.0/app.bin"' run "update: damaged app.bin changes nothing" "cb"
+expect "The app was not updated: the download is damaged."
+installed 2.0.1
+expect_no_file "app/app.bin"
+expect_no_file "app/app.new"
+grep -q old "$WORK/fs/app/plugin.js" || { echo "FAIL [$CASE] plugin.js replaced"; fails=$((fails + 1)); }
+
+SETUP='release 2.1.0; rm "$REL/download/v2.1.0/manifest.json"' run "update: half an update is offered again" "cb"
+expect "The update did not finish."
+installed 2.0.1
+manifest 2.1.0 1 > "$REL/download/v2.1.0/manifest.json"
+again "ppcnnncc"
+installed 2.1.0
+
+SETUP='release 2.1.0; touch "$REL/download/v2.1.0/app.bin.stall"' run "update: stopped with Back" "cb"
+expect "The app was not updated: stopped."
+installed 2.0.1
+
+grep -q "^#define APP_API $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["app_api"])' "$HERE/../../manifest.json")$" \
+  "$HERE/../jnc.c" || { echo "FAIL manifest.json app_api differs from APP_API in jnc.c"; fails=$((fails + 1)); }
+
 if [ "$fails" -eq 0 ]; then echo "all app tests passed"; else echo "$fails failure(s)"; exit 1; fi

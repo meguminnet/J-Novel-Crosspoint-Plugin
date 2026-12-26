@@ -23,7 +23,22 @@ with the J-Novel Coins you already have.
 Install it from the reader's plugin list, or by hand: download
 `jnc-<version>.zip` from the [Releases](../../releases) page and copy the three
 files in it (`app.bin`, `manifest.json`, `plugin.js`) into the plugin's folder
-on the SD card. To update, copy the new files over the old ones.
+on the SD card.
+
+## Updates
+
+Once a day, when it starts and is online, the app asks GitHub whether a newer
+version is out. If there is one, choose **Update now** or **Later**:
+
+<img src="docs/screenshots/app-update-touch.png" width="240" alt="App update: Later or Update now">
+
+The app downloads the new version and restarts by itself. Your sign-in,
+settings and library are kept. Keep the reader on until it's done.
+
+- The app offers each version once. To update later, or to check yourself,
+  open **Settings → Check for app updates**.
+- Version 2.0.1 and older can't update themselves: copy the new files over the
+  old ones on the card one last time.
 
 ## Sign in
 
@@ -130,6 +145,7 @@ The J-Novel Club card on the reader's web page (**Settings**) has:
 | `config.json` | Your sign-in and settings. Delete it (or tap **Clear**) to sign out. |
 | `token.json` | Your sign-in session; made again when needed. |
 | `library.idx`, `lib-…dat` | Your library, saved on the card. Delete them to read it again from scratch. |
+| `update.dat` | When the app last checked for updates, and which version it offered. |
 | `later.dat` | Remembers that you chose **Later** for new purchases. |
 | `library-prefs.json` | The web page's hidden series and sort order. |
 
@@ -147,6 +163,9 @@ card, so keep the card somewhere safe.
   wait for them to finish.
 - **A volume won't download**: it may be a preorder that isn't out yet, or
   only available as a PDF.
+- **The app won't open after an update**: the reader probably lost power while
+  updating. Copy the three files from the [Releases](../../releases) page to
+  the card again; the rest of the folder can stay.
 - **Books land at the top of the card**: create a `J-Novel Club` folder on the
   card; the app can't create folders itself.
 - **Buying stopped working**: buying uses J-Novel Club's unofficial API. If

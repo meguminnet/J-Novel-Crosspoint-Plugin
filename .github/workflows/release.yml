@@ -1,7 +1,7 @@
 # Push a tag such as v1.7.0 to publish a release. The tag must match
-# manifest.json's version. Builds and tests like CI, then attaches
-# jnc-<version>.zip (only the three files the plugin folder needs) to a
-# GitHub release.
+# manifest.json's version. Builds and tests like CI, then attaches the three
+# files the plugin folder needs to a GitHub release: as jnc-<version>.zip for
+# installing by hand, and one by one for the app, which updates itself from them.
 name: Release
 
 on:
@@ -44,11 +44,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A release made on the GitHub web page already exists: add the zip to it.
+          # manifest.json tells readers there is an update, so it goes up last.
+          files=("dist/jnc-$VERSION.zip" dist/jnc/plugin.js dist/jnc/app.bin)
+          # A release made on the GitHub web page already exists: add the files to it.
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "dist/jnc-$VERSION.zip" --clobber
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+            gh release upload "$GITHUB_REF_NAME" dist/jnc/manifest.json --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "dist/jnc-$VERSION.zip" \
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" dist/jnc/manifest.json \
               --title "J-Novel Club $VERSION" --generate-notes \
-              --notes "Copy the files in the zip's jnc folder into the plugin's folder on the SD card. Needs CrossPoint firmware that runs dessen apps."
+              --notes "From 2.0.1 or older, copy the files in the zip's jnc folder into the plugin's folder on the SD card. Newer versions update themselves: Settings, Check for app updates. Needs CrossPoint firmware that runs dessen apps."
           fi

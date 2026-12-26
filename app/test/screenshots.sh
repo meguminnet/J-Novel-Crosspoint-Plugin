@@ -33,4 +33,5 @@ shot buy-confirm-touch.png touch "nnnccct240,720;"
 shot buy-confirm-buttons.png buttons "nnnccc"
 shot settings-buttons.png buttons "ppc"
 shot new-purchases-buttons.png buttons "" new
+RELEASE=2.2.0 shot app-update-touch.png touch "ppcnnnc"
 echo "screenshots in $OUT"
