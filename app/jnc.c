@@ -1,7 +1,8 @@
 // J-Novel Club for CrossPoint, as a dessen app (app.bin).
 //
 // Settings live in config.json, written by the web card (plugin.js) or by this
-// app's own sign-in. The J-Novel Club token is kept in token.json.
+// app's own sign-in. The J-Novel Club token is kept in token.json. Passwords
+// and the token are encrypted with a key only this reader has (see "secrets").
 //
 // No libc: everything below is freestanding C on top of the dsn_* calls.
 #include "dessen.h"
@@ -11,6 +12,7 @@
 
 #define RESP_CAP 24576  // one HTTP response body (library page or volume)
 #define MAX_ROWS 10     // volumes per page, before the screen limits it
+#define LOCKED "The saved password can't be read on this reader. Sign in again in Settings."
 #define CHECKING "Checking for new purchases\xE2\x80\xA6 Please wait."
 
 // ---------------------------------------------------------------- strings
@@ -318,15 +320,117 @@ static void app_path(char *out, int cap, const char *leaf) {
   sb_add(&s, leaf);
 }
 
+// ---------------------------------------------------------------- secrets
+// A secret is saved as hex(iv || AES-128-CBC(SECRET_MARK + value)), PKCS#7
+// padded. The key is the first 16 bytes of the plugin's device ID, which the
+// firmware derives from a random number in the reader's own memory; plugin.js
+// asks for the same ID, so both sides read each other's files.
+
+#define SECRET_MARK "jnc1:"  // tells a value decrypted with another key apart
+#define SECRET_MAX 144       // mark + value + padding, whole blocks
+#define SEALED_CAP (2 * (16 + SECRET_MAX) + 1)
+
+static unsigned char secretKey[16];
+static int haveKey;
+// Encrypted values that could not be read: written back as they are, so one
+// failed read never loses them.
+static char keptPassword[SEALED_CAP], keptOptimizerKey[SEALED_CAP];
+static int loginLocked;  // the saved password could not be read
+
+static void load_key(void) {
+  char id[80];
+  const char *name = appDir;
+  for (const char *p = appDir; *p; p++)
+    if (*p == '/') name = p + 1;
+  // The web page's ID is made from the folder name in lowercase, this one from
+  // the name as it is; and only the app gets one for names over 64 bytes.
+  if (slen(name) > 64) return;
+  for (const char *p = name; *p; p++)
+    if (*p >= 'A' && *p <= 'Z') return;
+  if (dsn_device_id(id, sizeof id) < 32) return;
+  for (int i = 0; i < 16; i++) secretKey[i] = (unsigned char)(hexv(id[2 * i]) << 4 | hexv(id[2 * i + 1]));
+  haveKey = 1;
+}
+
+// Encrypts value into out (SEALED_CAP bytes). 0 when it can't.
+static int seal(const char *value, char *out) {
+  static const char hex[] = "0123456789abcdef";
+  unsigned char keyiv[32], data[16 + SECRET_MAX];
+  char plain[SECRET_MAX];
+  Sb s;
+  if (!haveKey) return 0;
+  sb_init(&s, plain, sizeof plain);
+  sb_add(&s, SECRET_MARK);
+  sb_add(&s, value);
+  if (s.overflow || dsn_random_bytes(data, 16) < 0) return 0;
+  for (int i = 0; i < 16; i++) keyiv[i] = secretKey[i], keyiv[16 + i] = data[i];
+  int n = dsn_aes_cbc(DSN_AES_ENCRYPT, keyiv, sizeof keyiv, plain, s.n, data + 16, SECRET_MAX);
+  if (n <= 0) return 0;
+  n += 16;
+  for (int i = 0; i < n; i++) out[2 * i] = hex[data[i] >> 4], out[2 * i + 1] = hex[data[i] & 15];
+  out[2 * n] = 0;
+  return 1;
+}
+
+// Decrypts what seal() or plugin.js wrote. 0, with out empty, when it can't.
+static int unseal(const char *sealed, char *out, int cap) {
+  unsigned char keyiv[32], data[SECRET_MAX];
+  char plain[SECRET_MAX + 1];
+  int n = slen(sealed) / 2 - 16, mark = slen(SECRET_MARK);
+  out[0] = 0;
+  if (!haveKey || n <= 0 || n > SECRET_MAX || n % 16 || slen(sealed) % 2) return 0;
+  for (int i = 0; i < n + 16; i++) {
+    int hi = hexv(sealed[2 * i]), lo = hexv(sealed[2 * i + 1]);
+    if (hi < 0 || lo < 0) return 0;
+    if (i < 16) keyiv[i] = secretKey[i], keyiv[16 + i] = (unsigned char)(hi << 4 | lo);
+    else data[i - 16] = (unsigned char)(hi << 4 | lo);
+  }
+  n = dsn_aes_cbc(DSN_AES_DECRYPT, keyiv, sizeof keyiv, data, n, plain, SECRET_MAX);
+  if (n < mark || n - mark >= cap) return 0;
+  for (int i = 0; i < mark; i++)
+    if (plain[i] != SECRET_MARK[i]) return 0;
+  scopy(out, cap, plain + mark, n - mark);
+  return 1;
+}
+
+// ---------------------------------------------------------------- settings files
+
 #define CFG_FIELD(name) {#name, cfg.name, sizeof cfg.name}
 
-static void load_config(void) {
+// Reads the secret `key` of the JSON at s: its encrypted "<key>_enc", or a plain
+// value from an older version. Returns 1 for a plain value that can be
+// encrypted now, -1 for an encrypted one that can't be read.
+static int read_secret(const char *s, int n, const char *key, char *out, int cap, char *kept) {
+  char name[32];
+  Sb b;
+  sb_init(&b, name, sizeof name);
+  sb_add(&b, key);
+  sb_add(&b, "_enc");
+  kept[0] = 0;
+  if (jstr(s, n, jkey(s, n, 0, key, slen(key)), out, cap) > 0) return haveKey;
+  if (jstr(s, n, jkey(s, n, 0, name, b.n), kept, SEALED_CAP) <= 0) return 0;
+  return unseal(kept, out, cap) ? 0 : -1;
+}
+
+// Adds "key_enc":"..." for a secret, or "key":"..." when this reader has no key.
+// An empty value keeps the encrypted one that could not be read, if any.
+static void add_secret(Sb *b, const char *key, const char *value, const char *kept) {
+  char sealed[SEALED_CAP];
+  int enc = value[0] ? seal(value, sealed) : kept[0] != 0;
+  sb_add(b, "\"");
+  sb_add(b, key);
+  sb_add(b, enc ? "_enc\":\"" : "\":\"");
+  sb_json(b, !enc ? value : value[0] ? sealed : kept);
+  sb_add(b, "\"");
+}
+
+// Returns 1 when the file holds a plain password that can be encrypted now.
+static int load_config(void) {
   struct {
     const char *key;
     char *dst;
     int cap;
-  } fields[] = {CFG_FIELD(email),         CFG_FIELD(password),   CFG_FIELD(server),
-                CFG_FIELD(optimizer_key), CFG_FIELD(use_server), CFG_FIELD(buy_with_coins)};
+  } fields[] = {CFG_FIELD(email), CFG_FIELD(server), CFG_FIELD(use_server), CFG_FIELD(buy_with_coins)};
   char path[128];
   app_path(path, sizeof path, "config.json");
   int n = dsn_fs_read(path, slen(path), resp, RESP_CAP);
@@ -335,46 +439,54 @@ static void load_config(void) {
     fields[f].dst[0] = 0;
     if (n > 0) jstr(s, n, jkey(s, n, 0, fields[f].key, slen(fields[f].key)), fields[f].dst, fields[f].cap);
   }
+  int pass = read_secret(s, n, "password", cfg.password, sizeof cfg.password, keptPassword);
+  int key = read_secret(s, n, "optimizer_key", cfg.optimizer_key, sizeof cfg.optimizer_key, keptOptimizerKey);
+  loginLocked = pass < 0;
+  return pass > 0 || key > 0;
 }
 
 static int save_config(void) {
   char path[128];
   Sb s;
   sb_init(&s, (char *)resp, RESP_CAP);
-  const char *keys[] = {"email", "password", "server", "optimizer_key", "use_server", "buy_with_coins"};
-  const char *vals[] = {cfg.email,         cfg.password, cfg.server, cfg.optimizer_key, viaServer() ? "on" : "off",
-                        buyOn() ? "on" : "off"};
-  sb_add(&s, "{");
-  for (int i = 0; i < 6; i++) {
-    sb_add(&s, i ? ",\"" : "\"");
-    sb_add(&s, keys[i]);
-    sb_add(&s, "\":\"");
-    sb_json(&s, vals[i]);
-    sb_add(&s, "\"");
-  }
-  sb_add(&s, "}");
+  sb_add(&s, "{\"email\":\"");
+  sb_json(&s, cfg.email);
+  sb_add(&s, "\",");
+  add_secret(&s, "password", cfg.password, keptPassword);
+  sb_add(&s, ",\"server\":\"");
+  sb_json(&s, cfg.server);
+  sb_add(&s, "\",");
+  add_secret(&s, "optimizer_key", cfg.optimizer_key, keptOptimizerKey);
+  sb_add(&s, ",\"use_server\":\"");
+  sb_add(&s, viaServer() ? "on" : "off");
+  sb_add(&s, "\",\"buy_with_coins\":\"");
+  sb_add(&s, buyOn() ? "on" : "off");
+  sb_add(&s, "\"}");
   app_path(path, sizeof path, "config.json");
   return dsn_fs_write(path, slen(path), resp, s.n);
 }
 
-static void load_token(void) {
-  char path[128];
+static void save_token(void) {
+  char path[128], buf[SEALED_CAP + 32];
+  Sb s;
   app_path(path, sizeof path, "token.json");
-  int n = dsn_fs_read(path, slen(path), resp, RESP_CAP);
-  token[0] = 0;
-  if (n > 0) jstr((const char *)resp, n, jkey((const char *)resp, n, 0, "id", 2), token, sizeof token);
+  if (!token[0]) {
+    dsn_fs_delete(path, slen(path));
+    return;
+  }
+  sb_init(&s, buf, sizeof buf);
+  sb_add(&s, "{");
+  add_secret(&s, "id", token, "");
+  sb_add(&s, "}");
+  dsn_fs_write(path, slen(path), buf, s.n);
 }
 
-static void save_token(void) {
-  char path[128], buf[200];
-  Sb s;
-  sb_init(&s, buf, sizeof buf);
-  sb_add(&s, "{\"id\":\"");
-  sb_json(&s, token);
-  sb_add(&s, "\"}");
+static void load_token(void) {
+  char path[128], kept[SEALED_CAP];
   app_path(path, sizeof path, "token.json");
-  if (token[0]) dsn_fs_write(path, slen(path), buf, s.n);
-  else dsn_fs_delete(path, slen(path));
+  int n = dsn_fs_read(path, slen(path), resp, RESP_CAP);
+  // A token that can't be read is asked for again.
+  if (read_secret((const char *)resp, n, "id", token, sizeof token, kept) > 0) save_token();
 }
 
 // ---------------------------------------------------------------- drawing
@@ -670,7 +782,7 @@ static void net_error(const char *what, int r) {
 // Signs in with config.json's email and password. 1 on success.
 static int login(void) {
   if (!cfg.email[0] || !cfg.password[0]) {
-    set_status("Not signed in. Open Settings to sign in.", 0);
+    set_status(loginLocked ? LOCKED : "Not signed in. Open Settings to sign in.", 0);
     return 0;
   }
   char payload[400];
@@ -2167,7 +2279,8 @@ int main(void) {
   smallLh = dsn_line_height(DSN_FONT_SMALL);
 
   if (dsn_fs_app_dir(appDir, sizeof appDir) < 0) appDir[0] = 0;
-  load_config();
+  load_key();
+  if (load_config()) save_config();  // plain passwords from an older version
   load_token();
   read_manifest("manifest.json", appVersion, 0);
   load_update();
@@ -2194,7 +2307,7 @@ int main(void) {
   } else if (cfg.email[0] && cfg.password[0]) {
     refresh_library();
   } else {
-    set_status("Sign in first: open Settings.", 0);
+    set_status(loginLocked ? LOCKED : "Sign in first: open Settings.", 0);
     show(SERIES, 0, 0);
   }
   if (upd.updated) {

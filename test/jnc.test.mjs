@@ -1,15 +1,25 @@
 import assert from 'node:assert/strict';
+import { createDecipheriv, webcrypto } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 
-import { MockDevice, MockJnc, OPTIMIZER, OPTIMIZER_KEY, defaultVolumes } from './mock-device.mjs';
+import { DEVICE_ID, MockDevice, MockJnc, OPTIMIZER, OPTIMIZER_KEY, defaultVolumes } from './mock-device.mjs';
 
 const root = new URL('../', import.meta.url);
 const PLUGIN_DIR = '/plugins/jnc';
 const IDS = ['jn-status', 'jn-email', 'jn-pass', 'jn-server', 'jn-key', 'jn-use', 'jn-buy', 'jn-save', 'jn-test',
   'jn-clear', 'jn-lib-status', 'jn-lib-load', 'jn-lib-tools', 'jn-lib-search', 'jn-lib-sort',
   'jn-lib-missing', 'jn-lib-hidden', 'jn-lib-send', 'jn-lib-unselect', 'jn-lib-list'];
+
+// Decrypts a saved secret without plugin.js: hex(iv || AES-128-CBC("jnc1:" + value)).
+function unseal(sealed) {
+  const b = Buffer.from(sealed, 'hex');
+  const d = createDecipheriv('aes-128-cbc', Buffer.from(DEVICE_ID.slice(0, 32), 'hex'), b.subarray(0, 16));
+  const text = Buffer.concat([d.update(b.subarray(16)), d.final()]).toString('utf8');
+  assert.ok(text.startsWith('jnc1:'));
+  return text.slice(5);
+}
 
 function fakeElement(id) {
   const listeners = {};
@@ -22,8 +32,8 @@ function fakeElement(id) {
 }
 
 // Boots plugin.js against the mock reader. Returns handles to drive the page.
-async function boot({ jnc = new MockJnc(), sd = {}, confirm } = {}) {
-  const device = new MockDevice(jnc);
+async function boot({ jnc = new MockJnc(), sd = {}, confirm, reader = {} } = {}) {
+  const device = Object.assign(new MockDevice(jnc), reader);
   for (const [k, v] of Object.entries(sd)) device.sd.set(k, typeof v === 'string' ? v : JSON.stringify(v));
   const elements = Object.fromEntries(IDS.map((id) => [id, fakeElement(id)]));
   const document = {
@@ -32,7 +42,7 @@ async function boot({ jnc = new MockJnc(), sd = {}, confirm } = {}) {
   let render;
   const context = vm.createContext({
     CrossPoint: { registerPlugin(fn) { render = fn; } },
-    document, URL, URLSearchParams, TextEncoder, TextDecoder, btoa, atob,
+    document, URL, URLSearchParams, TextEncoder, TextDecoder, btoa, atob, crypto: webcrypto, console,
     encodeURIComponent, decodeURIComponent,
     fetch: (p, o) => device.fetch(p, o),
     ...(confirm ? { confirm } : {}),
@@ -55,7 +65,15 @@ async function boot({ jnc = new MockJnc(), sd = {}, confirm } = {}) {
     status: () => elements['jn-status'].textContent,
     libStatus: () => elements['jn-lib-status'].textContent,
     list: () => elements['jn-lib-list'].innerHTML,
-    savedConfig: () => JSON.parse(device.sd.get(PLUGIN_DIR + '/config.json')),
+    rawConfig: () => JSON.parse(device.sd.get(PLUGIN_DIR + '/config.json')),
+    // config.json with its passwords decrypted.
+    savedConfig() {
+      const cfg = this.rawConfig();
+      for (const k of ['password', 'optimizer_key']) {
+        if (cfg[k + '_enc']) { cfg[k] = unseal(cfg[k + '_enc']); delete cfg[k + '_enc']; }
+      }
+      return cfg;
+    },
     async click(id) { await elements[id].onclick(); },
     // Click a data-act button inside the library list.
     async act(act, attrs = {}) {
@@ -86,11 +104,72 @@ test('manifest.json has the fields the store and settings page need', async () =
 
 test('saving writes the flat config the reader app reads', async () => {
   const page = await configured();
-  const cfg = page.savedConfig();
+  const cfg = page.rawConfig();
   assert.deepEqual(Object.keys(cfg).sort(),
-    ['buy_with_coins', 'email', 'optimizer_key', 'password', 'server', 'use_server']);
+    ['buy_with_coins', 'email', 'optimizer_key', 'password_enc', 'server', 'use_server']);
   assert.equal(cfg.email, 'me@example.com');
   for (const v of Object.values(cfg)) assert.equal(typeof v, 'string', 'the app reads config.json as a flat string map');
+});
+
+// --- web page: encrypted passwords ------------------------------------------------
+
+const CONFIG = PLUGIN_DIR + '/config.json';
+const PLAIN = { email: 'a@b.c', password: 'geheim ü', server: OPTIMIZER, optimizer_key: 'opt', use_server: 'on', buy_with_coins: 'on' };
+// Also read by the app's test (app/test/run.sh): both sides must agree on the format.
+const SEALED = '0f1e2d3c4b5a69788796a5b4c3d2e1f005f6e7cb3915ccc28a542f6ad99533d9';
+
+test('passwords are saved encrypted and read back', async () => {
+  const page = await configured({ fill: { pass: 'geheim ü', server: OPTIMIZER, key: OPTIMIZER_KEY } });
+  const raw = page.device.sd.get(CONFIG);
+  assert.ok(!raw.includes('geheim') && !raw.includes(OPTIMIZER_KEY), 'no plain password on the card');
+  assert.equal(page.savedConfig().password, 'geheim ü');
+  const again = await boot({ sd: { [CONFIG]: raw } });
+  assert.equal(again.el['jn-pass'].value, 'geheim ü');
+  assert.equal(again.el['jn-key'].value, OPTIMIZER_KEY);
+  assert.equal(again.device.sd.get(CONFIG), raw, 'nothing rewritten');
+});
+
+test('reads the same encrypted password as the app', async () => {
+  const page = await boot({ sd: { [CONFIG]: { email: 'a@b.c', password_enc: SEALED } } });
+  assert.equal(page.el['jn-pass'].value, 'hunter2');
+});
+
+test('plain passwords from an older version are encrypted on opening the page', async () => {
+  const page = await boot({ sd: { [CONFIG]: PLAIN } });
+  assert.equal(page.el['jn-pass'].value, PLAIN.password);
+  assert.equal(page.rawConfig().password, undefined);
+  assert.equal(page.rawConfig().optimizer_key, undefined);
+  assert.deepEqual(page.savedConfig(), PLAIN);
+});
+
+test('a reader without a device ID, or a folder name in capitals, keeps plain passwords', async () => {
+  for (const reader of [{ deviceId: null }, { name: 'JNC' }]) {
+    const page = await configured({ reader });
+    assert.equal(page.rawConfig().password, 'hunter2');
+    assert.equal(page.rawConfig().password_enc, undefined);
+  }
+});
+
+test('passwords of another reader: asked again, kept until typed', async () => {
+  const sd = { [CONFIG]: { email: 'a@b.c', password_enc: SEALED, optimizer_key_enc: SEALED, use_server: 'off' } };
+  const page = await boot({ sd, reader: { deviceId: 'ab'.repeat(32) } });
+  assert.match(page.status(), /can't be read on this reader/);
+  assert.equal(page.el['jn-pass'].value, '');
+  assert.equal(page.rawConfig().password_enc, SEALED);
+  page.el['jn-pass'].value = 'new';
+  await page.click('jn-save');
+  assert.notEqual(page.rawConfig().password_enc, SEALED);
+  assert.equal(page.rawConfig().optimizer_key_enc, SEALED, 'an unread password left empty is kept');
+});
+
+test('a reader that does not answer never gets a plain password written', async () => {
+  const page = await configured();
+  const raw = page.device.sd.get(CONFIG);
+  page.device.failStatus = true;
+  page.el['jn-pass'].value = 'other';
+  await page.click('jn-save');
+  assert.match(page.status(), /Error: the reader did not answer/);
+  assert.equal(page.device.sd.get(CONFIG), raw);
 });
 
 test('optimizer settings: the switch turns it off without forgetting the URL and password', async () => {

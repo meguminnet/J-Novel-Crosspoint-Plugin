@@ -158,8 +158,19 @@ The J-Novel Club card on the reader's web page (**Settings**) has:
 | `library-prefs.json` | The web page's hidden series and sort order. |
 
 Anything else (such as a `device.json` from older versions) can be deleted.
-Your password and the optimizer password are stored in plain text on the SD
-card, so keep the card somewhere safe.
+Your password, the optimizer password and your sign-in session are saved
+encrypted, with a key kept in the reader's own memory, so a lost or copied card
+doesn't give them away. Your email address stays readable. Good to know:
+
+- Passwords saved by an older version are encrypted the first time you open the
+  app or the web page.
+- You need to type the passwords again when you move the card to another
+  reader, erase the reader's whole memory, rename the plugin's folder, or go
+  back to an older version of the plugin.
+- Keep the plugin's folder name in lowercase letters (such as `jnc`). With
+  capital letters in it, the passwords are stored in plain text.
+- While the reader's web page is on, others on the same Wi-Fi network can open
+  it and see the passwords there, so only use it on a network you trust.
 
 ## Troubleshooting
 

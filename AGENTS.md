@@ -190,15 +190,37 @@ purchases, app updates), and
 ### Other files
 
 `config.json` (flat string map, shared with the web card): `email`,
-`password`, `server`, `optimizer_key`, `use_server` (`on`/`off`),
+`password_enc`, `server`, `optimizer_key_enc`, `use_server` (`on`/`off`),
 `buy_with_coins` (`on`/`off`). Downloads go through the optimizer only when
 `use_server` is `on` and `server` is set; the optimizer password is sent only
 to the optimizer (`X-Optimizer-Key`), never to J-Novel Club. The app's
 `save_config()` must write every key, or a sign-in on the reader drops one.
 Since 2.0.0 there is no migration of settings from the pre-dessen plugin
 (`api_base`/`server_key` from 1.x are ignored and dropped on the next save).
-`token.json`: `{"id": "<bearer token>"}`. `series.json`: temporary, during the
+`token.json`: `{"id_enc": "<bearer token, encrypted>"}`. `series.json`: temporary, during the
 buy list. `library-prefs.json`: web page only.
+
+### Encrypted passwords
+
+- A secret `x` is saved as `x_enc` = lowercase hex of `iv || AES-128-CBC("jnc1:" + value)`,
+  PKCS#7 padded, random 16-byte IV. The key is the first 16 bytes of the
+  plugin's device ID. Code: "secrets" in `app/jnc.c` and in `plugin.js`; the two
+  tests share one sample value, so change both sides together.
+- Device ID = SHA-256 of a random secret in the reader's NVS and the plugin's
+  folder name: `dsn_device_id` in the app, `deviceId` from
+  `GET /api/status?plugin=<name>` on the web page. The web page's uses the name in
+  lowercase, the app's the name as it is, so with capitals in the name (or over
+  64 bytes) there is no shared key.
+- No key: the secret is saved in plain text under its plain name (`x`). A plain value
+  wins over `x_enc` and is encrypted at the next start of the app or web page.
+- A secret that can't be read (another reader, erased NVS) is kept in the file
+  until a new one is typed: the failure may be temporary. The web page
+  refuses to save when the reader doesn't answer the ID request, rather than
+  saving in plain text.
+- This protects a lost or copied card only. Anyone who can reach the web server
+  can get both the ID and `config.json`.
+- The firmware's own scheme (XOR with the chip's MAC) isn't available to
+  plugins: neither apps nor the web page can read the MAC.
 
 ### J-Novel Club API (unofficial, `https://labs.j-novel.club/app/v2`)
 
