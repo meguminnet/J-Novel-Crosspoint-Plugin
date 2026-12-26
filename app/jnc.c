@@ -567,7 +567,7 @@ static int actions(void) { return mode == SERIES ? 2 : mode == VOLUMES && buyOn(
 
 // Cache state, read from library.idx (see the cache section).
 static int volCount, seriesCount, cacheLoaded;
-static int libraryStale;  // new purchases found at start, not read yet
+static int libraryStale;  // new purchases known, not read yet
 static uint32_t builtAt;
 
 // An action button's label and its smaller second line ("" for none).
@@ -1211,6 +1211,7 @@ static int build_cache(void) {
 
 static void load_buy_rows(void);
 static void today(char out[12]);
+static void mark_stale(void);
 
 static int is_date(const char *s) {
   for (int i = 0; i < 10; i++)
@@ -1691,6 +1692,7 @@ static void purchase(int idx) {
   if (r == -200) return;
   if (r >= 200 && r < 300) {
     remove_buy(idx);
+    mark_stale();
     if (b.preorder) {
       set_status("Preordered. Download it from this series once it is out (Refresh library first).", 0);
       return;
@@ -1706,7 +1708,7 @@ static void purchase(int idx) {
     return;
   }
   if (r == 402) set_status("Not enough coins. Coins can be bought on j-novel.club.", 0);
-  else if (r == 409) set_status("You already own this volume. Refresh the library to see it.", 0);
+  else if (r == 409) mark_stale(), set_status("You already own this volume. Refresh the library to see it.", 0);
   else if (r == 501) set_status("J-Novel Club does not sell this volume for coins right now.", 0);
   else if (r == 404) set_status("J-Novel Club could not find this volume.", 0);
   else if (r < 0) set_status("No answer from J-Novel Club, so it may or may not be bought. Refresh the library before trying again.", 0);
@@ -1847,17 +1849,21 @@ static int choose(const char *title, const char *line, const char *no, const cha
 #define APP_API 1
 #define CHECKING_APP "Checking for app updates\xE2\x80\xA6 Please wait."
 #define DAY 86400
+#define WEEK (7 * DAY)
 
 static char appVersion[16];  // from manifest.json; "" when it can't be read
 static char newVersion[16];  // the latest release's
 
-// update.dat: when GitHub was last asked, the version last offered, and whether
-// the app has just updated itself.
+// update.dat: when GitHub was last asked, the version last offered, whether the
+// app has just updated itself, and when J-Novel Club was last asked for new
+// purchases (missing in files from 2.1.2 and older). See check_done().
 static struct {
   uint32_t asked;
   char offered[16];
   uint8_t updated, spare[3];
+  uint32_t libraryAsked;
 } upd;
+#define UPD_OLD_SIZE 24
 
 // Reads MAJOR.MINOR.PATCH. 0 for anything else: the text goes into a URL.
 static int parse_version(const char *v, int out[3]) {
@@ -1901,7 +1907,9 @@ static int read_manifest(const char *leaf, char version[16], int *api) {
 static void load_update(void) {
   char path[128];
   app_path(path, sizeof path, "update.dat");
-  if (dsn_fs_read(path, slen(path), &upd, sizeof upd) != (int)sizeof upd) upd.asked = 0, upd.offered[0] = 0, upd.updated = 0;
+  int n = dsn_fs_read(path, slen(path), &upd, sizeof upd);
+  if (n != (int)sizeof upd) upd.libraryAsked = 0;
+  if (n != (int)sizeof upd && n != UPD_OLD_SIZE) upd.asked = 0, upd.offered[0] = 0, upd.updated = 0;
   upd.offered[sizeof upd.offered - 1] = 0;
 }
 
@@ -1909,6 +1917,20 @@ static void save_update(void) {
   char path[128];
   app_path(path, sizeof path, "update.dat");
   dsn_fs_write(path, slen(path), &upd, sizeof upd);
+}
+
+// The checks at start run once a week. A clock that isn't set can't tell the
+// week: Refresh library and Settings still check.
+static int check_due(uint32_t last) {
+  uint32_t now = dsn_time();
+  return now > 1600000000u && (now < last || now - last >= WEEK);
+}
+
+// Saves when a check ran. A failed one is due again after a day, not at every
+// start, so being offline costs one wait a day.
+static void check_done(uint32_t *when, int ok) {
+  *when = dsn_time() - (ok ? 0 : WEEK - DAY);
+  save_update();
 }
 
 static void delete_file(const char *leaf) {
@@ -1923,12 +1945,10 @@ static int check_update(void) {
   char path[128];
   int api, r = connect_wifi();
   if (r >= 0) {
-    // Kept even when GitHub doesn't answer, so a blocked GitHub costs one wait a day.
-    upd.asked = dsn_time();
-    save_update();
     app_path(path, sizeof path, "latest.json");
     r = fetch_file(RELEASES "/latest/download/manifest.json", path);
   }
+  check_done(&upd.asked, r > 0);
   if (r == DSN_ERR_CANCELLED) dropBack = 1;
   if (r <= 0) {
     net_error("Could not check for app updates", r == 0 ? DSN_ERR_IO : r);
@@ -2028,14 +2048,8 @@ static void offer_update(void) {
   else set_status("To update later: Settings, Check for app updates.", 0);
 }
 
-// At start, at most once a day and only once connected; each version is
-// offered once. A clock that isn't set can't tell the day: Settings still can.
-static int update_due(void) {
-  uint32_t now = dsn_time();
-  return wifiReady && appVersion[0] && now > 1600000000u && (now < upd.asked || now - upd.asked >= DAY);
-}
-
-static void daily_update_check(void) {
+// At start, when due. Each version is offered once.
+static void weekly_update_check(void) {
   char was[sizeof status];
   scopy(was, sizeof was, status, slen(status));
   set_status(CHECKING_APP, 0);
@@ -2212,9 +2226,9 @@ static void show(int newMode, int newSkip, int newSel) {
 }
 
 // The library grew if J-Novel Club has a volume past the cached count; this
-// holds whatever order it lists purchases in. Failures change nothing.
+// holds whatever order it lists purchases in. 1 or 0, or -1 when it can't tell.
 static int library_grew(void) {
-  if (!cacheLoaded || volCount >= MAX_VOLUMES || !cfg.email[0]) return 0;
+  if (volCount >= MAX_VOLUMES || !cfg.email[0]) return 0;
   char url[160];
   Sb s;
   sb_init(&s, url, sizeof url);
@@ -2222,12 +2236,21 @@ static int library_grew(void) {
   sb_int(&s, volCount);
   sb_add(&s, "&limit=1");
   int r = authed_get(url, 0);
-  if (r < 200 || r >= 300) return 0;
-  return jidx(body, bodyLen, jkey(body, bodyLen, 0, "books", 5), 0) >= 0;
+  if (r < 200 || r >= 300) return -1;
+  int books = jkey(body, bodyLen, 0, "books", 5);
+  return books < 0 ? -1 : jidx(body, bodyLen, books, 0) >= 0;
 }
 
-// "Later" is asked once per library read: later.dat holds that read's time.
-static int later_chosen(void) {
+// Reading the library counts as a check, whoever asked for it.
+static int library_check_due(void) {
+  uint32_t last = upd.libraryAsked;
+  if (builtAt > last && builtAt <= dsn_time()) last = builtAt;
+  return check_due(last);
+}
+
+// New purchases are known but not read yet: later.dat holds the time of the
+// library read they are missing from, so the next read ends it.
+static int later_saved(void) {
   char path[128];
   unsigned char b[4];
   app_path(path, sizeof path, "later.dat");
@@ -2237,10 +2260,15 @@ static int later_chosen(void) {
 static void save_later(void) {
   char path[128];
   unsigned char b[4];
-  if (later_chosen()) return;
+  if (later_saved()) return;
   wr32(b, builtAt);
   app_path(path, sizeof path, "later.dat");
   dsn_fs_write(path, slen(path), b, 4);
+}
+
+static void mark_stale(void) {
+  libraryStale = 1;
+  save_later();
 }
 
 // New purchases were found at start: read the library now or later.
@@ -2255,6 +2283,7 @@ static int ask_update(void) {
 }
 
 static void refresh_library(void) {
+  int stale = libraryStale;
   status[0] = 0;
   libraryStale = 0;
   if (build_cache()) {
@@ -2262,8 +2291,10 @@ static void refresh_library(void) {
     app_path(path, sizeof path, "later.dat");
     dsn_fs_delete(path, slen(path));
     show(SERIES, 0, 2);
+  } else {
+    libraryStale = stale;
+    show(mode, skip, sel);
   }
-  else show(mode, skip, sel);
 }
 
 int main(void) {
@@ -2287,23 +2318,23 @@ int main(void) {
   load_cache();
   limit = rows_per_screen();
   haveDestDir = dsn_fs_list(destDir, slen(destDir), resp, 4) != DSN_ERR_IO;
+  int offline = 0;  // don't wait for the Wi-Fi twice
   if (cacheLoaded) {
     show(SERIES, 0, 2);
-    set_status(CHECKING, 0);
-    draw_list();
-    if (library_grew()) {
-      status[0] = 0;
-      if (!later_chosen() && ask_update()) {
-        refresh_library();
-      } else {
-        save_later();
-        libraryStale = 1;
-        set_status("New purchases on J-Novel Club. Refresh library adds them.", 0);
-        show(SERIES, 0, 2);
+    libraryStale = later_saved();
+    if (!libraryStale && library_check_due()) {
+      set_status(CHECKING, 0);
+      draw_list();
+      int grew = library_grew();
+      check_done(&upd.libraryAsked, grew >= 0);
+      offline = grew < 0 && !wifiReady;
+      if (seq(status, CHECKING)) status[0] = 0;
+      if (grew > 0) {
+        mark_stale();
+        if (ask_update()) refresh_library();
       }
-    } else if (seq(status, CHECKING)) {
-      status[0] = 0;
     }
+    if (libraryStale && !status[0]) set_status("New purchases on J-Novel Club. Refresh library adds them.", 0);
   } else if (cfg.email[0] && cfg.password[0]) {
     refresh_library();
   } else {
@@ -2314,8 +2345,9 @@ int main(void) {
     upd.updated = 0;
     save_update();
     set_status("The app is updated to version ", appVersion);
-  } else if (update_due()) {
-    daily_update_check();
+  } else if (appVersion[0] && check_due(upd.asked)) {
+    if (offline) check_done(&upd.asked, 0);
+    else weekly_update_check();
   }
 
   for (;;) {
