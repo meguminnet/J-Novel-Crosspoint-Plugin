@@ -280,7 +280,7 @@ static char token[128];
 static char appDir[96];
 static char destDir[32] = DEST_DIR;
 static int haveDestDir;
-static int wifiReady;
+static int wifiReady;  // the last connect_wifi() worked
 
 static unsigned char resp[RESP_CAP];
 static const char *body;  // into resp, after the status and headers
@@ -722,13 +722,13 @@ static int rows_per_screen(void) {
 
 // ---------------------------------------------------------------- network
 
-// 0 once connected, -100 with no saved network, or a DSN_ERR_*.
+// 0 once connected, -100 with no saved network, or a DSN_ERR_*. Asked before
+// every request: the Wi-Fi can drop while the app is open, and the call returns
+// at once while it is up.
 static int connect_wifi(void) {
-  if (wifiReady) return 0;
   int w = dsn_wifi_connect();
-  if (w < 0) return w == DSN_ERR_UNAVAILABLE ? -100 : w;
-  wifiReady = 1;
-  return 0;
+  wifiReady = w >= 0;
+  return w >= 0 ? 0 : w == DSN_ERR_UNAVAILABLE ? -100 : w;
 }
 
 // Sends one request. Returns the HTTP status (body/bodyLen set) or a DSN_ERR_*.
@@ -763,6 +763,8 @@ static int fetch_file(const char *url, const char *dest) {
   sb_add(&s, "GET ");
   sb_add(&s, url);
   if (s.overflow) return DSN_ERR_INVALID;
+  int w = connect_wifi();
+  if (w < 0) return w;
   return dsn_fetch_to_sd(req, s.n, dest, slen(dest));
 }
 
@@ -1329,12 +1331,16 @@ static void download(Row *row) {
   sb_add(&s, "/");
   sb_add(&s, name);
 
-  busy_back("Downloading", row->title,
-            navBar ? "Tap the arrow at the top to stop. Nothing is saved if you stop."
-                   : "Press Back to stop. Nothing is saved if you stop.",
-            "Stop");
-
+  // The firmware shows nothing while it works and gives no progress, so each
+  // step says what is going on. Only the last one can be stopped.
   int server = viaServer(), fellBack = 0, r;
+  busy("Downloading", row->title, "Step 1 of 3: connecting to Wi-Fi\xE2\x80\xA6");
+  r = connect_wifi();
+  if (r < 0) {
+    net_error("Download failed", r);
+    return;
+  }
+  busy("Downloading", row->title, "Step 2 of 3: asking for the download link\xE2\x80\xA6");
   for (;;) {
     const char *base = server ? cfg.server : JNC_BASE;
     sb_init(&s, url, sizeof url);
@@ -1367,6 +1373,10 @@ static void download(Row *row) {
     break;
   }
 
+  busy_back("Downloading", row->title,
+            navBar ? "Step 3 of 3: saving the book to the card. Large books take longer. Tap the arrow at the top to stop."
+                   : "Step 3 of 3: saving the book to the card. Large books take longer. Press Back to stop.",
+            "Stop");
   r = fetch_file(url, dest);
   if (r == DSN_ERR_CANCELLED) {
     set_status("Download stopped. Nothing was saved.", 0);

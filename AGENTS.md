@@ -271,6 +271,10 @@ novels 799 coins since October 2025 (1 coin = US$0.01).
 - `dsn_net_request` head: `"METHOD url\nHeader: value\n"`; response buffer
   starts with u16 status and u16 header length.
 - No progress or folder creation for apps; downloads block the screen.
+- The firmware shows no Wi-Fi screen for apps: `dsn_wifi_connect` joins the last
+  used saved network silently (20 s limit). `connect_wifi()` runs it before every
+  request, so a dropped connection comes back. `download()` draws a "Step n of 3"
+  note before each wait. A silent server ends a download after three tries of 60 s.
 - Back (or a tap in the `dsn_back_button` rect, or Home) stops `dsn_fetch_to_sd`:
   it returns `DSN_ERR_CANCELLED`, the firmware deletes its `<dest>.part`, and an
   existing `<dest>` is untouched. The reader then also gives the app that Back

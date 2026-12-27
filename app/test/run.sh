@@ -197,6 +197,9 @@ expect_no_file "J-Novel Club/Héros “Quoted” ’s - Vol_2.epub.part"
 
 run "download direct" "nnnnncc"
 expect "Downloading"
+expect "Step 1 of 3: connecting to Wi-Fi"
+expect "Step 2 of 3: asking for the download link"
+expect "Step 3 of 3: saving the book to the card."
 expect "Saved to /J-Novel Club."
 expect_file "J-Novel Club/Héros “Quoted” ’s - Vol_2.epub"
 
