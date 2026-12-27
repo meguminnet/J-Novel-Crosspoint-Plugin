@@ -65,9 +65,8 @@ doesn't respond until it's done. Up to 1,700 volumes are kept.
   to see its volumes in order, with the date each came out (or comes out).
 - **Settings** and **Refresh library** are the two buttons at the top.
   Refresh shows when the library was last read.
-- In Settings, sign in again, turn the optimizer server on or off, turn
-  buying with coins off, get a QR code to buy more coins, or check for app
-  updates. The whole box is the button:
+- In Settings, sign in again, turn the optimizer server or buying with
+  coins on or off, get a QR code to buy more coins, or check for app updates. The whole box is the button:
 
   <img src="docs/screenshots/settings-touch.png" width="240" alt="Settings (touch)">
   <img src="docs/screenshots/settings-buttons.png" width="240" alt="Settings (buttons)">
@@ -103,9 +102,16 @@ Choose **Update now**, or **Later**: the Refresh library button then says
 
 ## Buying with coins
 
-This is **off** until you turn it on. On the reader's web page, tick **Buy
-volumes with coins on the reader** on the J-Novel Club card (it asks you to
-confirm). You can turn it off again from the reader's Settings.
+This is **off** until you turn it on, in one of two places:
+
+- **On the reader:** open **Settings → Buying with coins**. A warning comes
+  first; choose **Turn on**, or **Keep it off**.
+- **On the reader's web page:** tick **Buy volumes with coins on the reader**
+  on the J-Novel Club card (it asks you to confirm).
+
+You can turn it off again in either place.
+
+<img src="docs/screenshots/buying-on-touch.png" width="240" alt="The warning before buying is turned on">
 
 <p>
 <img src="docs/screenshots/buy-list-touch.png" width="240" alt="Volumes you don't own">
@@ -152,7 +158,8 @@ The J-Novel Club card on the reader's web page (**Settings**) has:
   forgetting the URL and password; it can also be switched on the reader, in
   Settings. If the server doesn't answer, the reader downloads straight from
   J-Novel Club instead.
-- **Buy volumes with coins on the reader**, off by default.
+- **Buy volumes with coins on the reader**, off by default. It can also be
+  switched on the reader, in Settings.
 - **Library**: tap **Load library** to see your whole library by series, search
   it, sort it, hide series you don't need, and send several volumes to the
   reader at once (**Send selected**). Keep the page open until it says they

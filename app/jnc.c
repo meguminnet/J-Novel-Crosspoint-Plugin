@@ -264,7 +264,7 @@ static int jbool(const char *s, int n, int i) {
 typedef struct {
   char email[128], password[128];
   char server[160], optimizer_key[96], use_server[4];
-  char buy_with_coins[4];  // "on": volumes may be bought with coins (set on the web page)
+  char buy_with_coins[4];  // "on": volumes may be bought with coins
 } Config;
 
 typedef struct {
@@ -1465,7 +1465,7 @@ static int choice_hit(const Choice *c, int x, int y) {
 }
 
 // ---------------------------------------------------------------- buying
-// Only with buy_with_coins on (web page). A series' volumes come from J-Novel
+// Only with buy_with_coins on (Settings or web page). A series' volumes come from J-Novel
 // Club's series answer, which is far larger than resp: it is saved to the card
 // and read back in windows. Buying spends coins the account already has; the
 // app never buys coins.
@@ -1811,17 +1811,17 @@ static void confirm_buy(int idx) {
 
 // ---------------------------------------------------------------- settings
 
-// A question with two buttons; the second is selected first. Returns 0 or 1;
-// Back is 0.
-static int choose(const char *title, const char *line, const char *no, const char *yes) {
-  int item = 1;
+// A question with two buttons; `first` (0 or 1) is selected at the start and
+// drawn heavier. Returns 0 or 1; Back is 0.
+static int choose(const char *title, const char *line, const char *no, const char *yes, int first) {
+  int item = first;
   const char *labels[2] = {no, yes};
   for (;;) {
     int y = header(title, 0) + 8;
     text(gutter, y, W - 2 * gutter, bodyLh, line, DSN_FONT_BODY, DSN_ALIGN_LEFT, 5, 0);
     Choice c;
     choice_layout(&c, 2, y + 5 * bodyLh + 12);
-    choice_draw(&c, labels, navBar ? -1 : item, 1);
+    choice_draw(&c, labels, navBar ? -1 : item, first);
     hints(no, "Select");
     dsn_refresh();
     int e = wait_event(), t = DSN_EV_TYPE(e);
@@ -2044,7 +2044,7 @@ static void offer_update(void) {
   sb_add(&s, " of this app is out. You have ");
   sb_add(&s, appVersion);
   sb_add(&s, ". Your sign-in, settings and library are kept.");
-  if (choose("App update", line, "Later", "Update now")) install_update();
+  if (choose("App update", line, "Later", "Update now", 1)) install_update();
   else set_status("To update later: Settings, Check for app updates.", 0);
 }
 
@@ -2087,10 +2087,9 @@ static void setting_label(int i, const char **label, char *sub, int cap, int *on
     if (cfg.server[0]) *on = viaServer();
     sb_add(&s, cfg.server[0] ? "Set up on the reader's web page" : "Not set up. Use the reader's web page.");
   } else if (i == BUYING) {
-    // Only turned off here, so there is no switch while it is off.
     *label = "Buying with coins";
-    if (buyOn()) *on = 1;
-    sb_add(&s, buyOn() ? "Turning it on needs the web page" : "Off. Turn on from the reader's web page.");
+    *on = buyOn();
+    sb_add(&s, "Uses J-Novel Coins you already have");
   } else if (i == COINS) {
     *label = "Get more coins";
     sb_add(&s, "QR code for your phone");
@@ -2182,6 +2181,34 @@ static void show_coins(void) {
   }
 }
 
+static void set_buying(int on) {
+  scopy(cfg.buy_with_coins, sizeof cfg.buy_with_coins, on ? "on" : "off", on ? 2 : 3);
+}
+
+// Turning buying on asks first; turning it off doesn't.
+static void switch_buying(void) {
+  int on = !buyOn();
+  if (on && !cfg.email[0]) {
+    set_status("Sign in to J-Novel Club first.", 0);
+    return;
+  }
+  status[0] = 0;
+  if (on && !choose("Buying with coins",
+                    "Anyone holding this reader could then spend your J-Novel Coins. Each purchase still asks first. "
+                    "Spent coins can't be given back from the reader.",
+                    "Keep it off", "Turn on", 0)) {
+    set_status("Buying with coins stays off.", 0);
+    return;
+  }
+  set_buying(on);
+  if (save_config() < 0) {
+    set_buying(!on);
+    set_status("Could not save config.json: nothing was changed.", 0);
+  } else {
+    set_status(on ? "Buying with coins is on. Open a series to buy its volumes." : "Buying with coins is off.", 0);
+  }
+}
+
 // Leaving Settings: its messages stay behind, except an update to finish.
 static int leave_settings(void) {
   if (!updateNote) status[0] = 0;
@@ -2226,14 +2253,7 @@ static int settings(void) {
         continue;
       }
       if (item == BUYING) {
-        // Only turned off here; turning it on takes the web page.
-        if (!buyOn()) {
-          set_status("Turn buying with coins on from the reader's web page, Settings.", 0);
-        } else {
-          scopy(cfg.buy_with_coins, sizeof cfg.buy_with_coins, "off", 3);
-          if (save_config() < 0) set_status("Could not save config.json.", 0);
-          else set_status("Buying with coins is off.", 0);
-        }
+        switch_buying();
         continue;
       }
       if (item == SIGN_IN) {
@@ -2328,7 +2348,7 @@ static int ask_update(void) {
   sb_add(&s, "You bought volumes since the library was last read. Reading it again takes a while for ");
   sb_int(&s, volCount);
   sb_add(&s, " volumes, and the screen doesn't respond until it ends.");
-  return choose("New purchases", line, "Later", "Update now");
+  return choose("New purchases", line, "Later", "Update now", 1);
 }
 
 static void refresh_library(void) {
