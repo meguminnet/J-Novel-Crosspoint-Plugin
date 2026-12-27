@@ -74,7 +74,11 @@ doesn't respond until it's done. Up to 1,700 volumes are kept.
 - Open a volume to download it to the `/J-Novel Club/` folder. Volumes already
   there are marked **On reader** and open straight away. **Preorder** volumes
   can be downloaded once they're out.
-- To stop a download, press **Back** (or tap the back arrow on a touch screen
+- The app connects to Wi-Fi by itself when you open a volume. The Downloading
+  screen names the step it is on: connecting to Wi-Fi, asking for the download
+  link, saving the book to the card. When it's done you're back on the list,
+  which says **Saved to /J-Novel Club**; if it fails, the list says why.
+- To stop a download while the book is being saved, press **Back** (or tap the back arrow on a touch screen
   without buttons). Nothing is saved, and a copy already on the card stays as
   it was. Open the volume again to start over.
 - **With buttons:** Up and Down move, Confirm opens, Back goes back. Going
@@ -200,6 +204,9 @@ doesn't give them away. Your email address stays readable. Good to know:
   reading your library. The firmware can't show progress for apps yet. A
   download can be stopped with Back; reading the library and buying can't, so
   wait for them to finish.
+- **A download seems stuck**: the last step has no progress to show, and large
+  books take longer. If the server stops answering, the download ends by itself
+  after a few minutes and the list says so.
 - **A volume won't download**: it may be a preorder that isn't out yet, or
   only available as a PDF.
 - **The app won't open after an update**: the reader probably lost power while
