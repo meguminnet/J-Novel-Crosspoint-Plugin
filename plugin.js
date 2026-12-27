@@ -12,7 +12,8 @@
 // this page; the reader app lists everything.
 //
 // Buying volumes with coins you already have is possible on the reader once
-// "Buy volumes with coins on the reader" is ticked here (off by default).
+// "Buy volumes with coins on the reader" is ticked here, or "Buying with coins"
+// is turned on in the app's Settings (off by default).
 // Buying coins with money is deliberately not supported.
 CrossPoint.registerPlugin(async (container, api) => {
   const CONFIG_PATH = api.dir + '/config.json';
@@ -64,6 +65,7 @@ CrossPoint.registerPlugin(async (container, api) => {
     'Credentials are stored in plain text on the SD card. ' +
     'With "Buy volumes with coins on the reader" ticked, a series on the reader offers the volumes you ' +
     'don\'t own and buys one with your J-Novel Coins after you confirm on the reader. ' +
+    'It can also be turned on or off on the reader, in Settings. ' +
     'Anyone holding the reader could then spend your coins. Coins can only be bought on j-novel.club.</p>' +
     '<h3 style="margin:0.8em 0 0.2em">Library</h3>' +
     '<p id="jn-lib-status" style="color:#666">' + LIB_HELP + '</p>' +

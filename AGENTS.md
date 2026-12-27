@@ -115,9 +115,10 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
   holds J-Novel Club credentials, or buys anything.
 - **Buying spends existing coins only**, never buys coins (card payments go
   through Stripe with 3-D Secure that can't run on the reader, and a lost
-  reader could spend money). Buying is off by default, can only be turned on
-  from the web card (with a browser `confirm()`), and can be turned off on the
-  reader. Every purchase needs a deliberate second action (see below).
+  reader could spend money). Buying is off by default. It can be turned on
+  from the web card (with a browser `confirm()`) or, since the owner asked for
+  it on 2026-12-27, in the app's Settings, after a warning with "Keep it off"
+  selected first (`switch_buying()`). Turning it off never asks. Every purchase needs a deliberate second action (see below).
 - **Never persist a transient failure**: a failed refresh keeps the old cache
   (two generations, `a`/`b`); a failed library read saves nothing.
 
@@ -127,7 +128,7 @@ app/test/screenshots.sh $PWD/dessen                         # README screenshots
 
 Modes `SERIES` (library by series), `VOLUMES` (a series), `BUY` (volumes not
 owned), plus modal loops: `settings()`, `confirm_buy()`, `choose()` (new
-purchases, app updates), and
+purchases, app updates, turning buying on), and
 `busy()` full-screen notes before blocking calls.
 
 - List screens: header, a row of outlined action buttons (Settings / Refresh

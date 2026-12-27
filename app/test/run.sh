@@ -391,9 +391,34 @@ BUY=1 run "buying turned off on the reader" "ppcnncb"
 expect "Buying with coins is off."
 grep -q '"buy_with_coins":"off"' "$WORK/fs/app/config.json" || { echo "FAIL [$CASE] not saved off"; fails=$((fails + 1)); }
 
-run "buying cannot be turned on on the reader" "ppcnncb"
-expect "Turn buying with coins on from the reader's web page"
-grep -q '"buy_with_coins":"on"' "$WORK/fs/app/config.json" && { echo "FAIL [$CASE] turned on from the reader"; fails=$((fails + 1)); }
+# Turning it on asks first, with "Keep it off" selected.
+buying() {  # buying <on|off>: what config.json holds (it has no value until the first save)
+  local now=off; grep -Eq '"buy_with_coins": ?"on"' "$WORK/fs/app/config.json" && now=on
+  [ $now = "$1" ] || { echo "FAIL [$CASE] buying is $now"; fails=$((fails + 1)); }
+}
+run "turning buying on: Confirm alone keeps it off" "ppcnncc"
+expect "Anyone holding this reader could then spend your J-Novel Coins."
+expect "Buying with coins stays off."
+buying off
+run "turning buying on: Back keeps it off" "ppcnncb"
+expect "Buying with coins stays off."
+buying off
+run "buying turned on on the reader" "ppcnncnc"
+expect "Buying with coins is on."
+buying on
+again "c"
+expect "Buy with coins"
+TOUCH=1 run "touch: turning buying on, a tap on Keep it off" "t100,76;t100,224;t240,638;"
+expect "Buying with coins stays off."
+buying off
+TOUCH=1 run "touch: a double tap on the setting keeps buying off" "t100,76;t100,224;t100,224;"
+buying off
+TOUCH=1 run "touch: buying turned on" "t100,76;t100,224;t240,720;"
+expect "Buying with coins is on."
+buying on
+SETUP='rm "$WORK/fs/app/config.json"' run "buying needs a sign-in first" "ppcnnc"
+expect "Sign in to J-Novel Club first."
+expect_no_file "app/config.json"
 
 BUY=1 SETUP='rm "$WORK/fs/app/config.json"' run "sign-in on the reader keeps buying off" "cceve@example.com\nsecret\nb"
 grep -q '"buy_with_coins":"off"' "$WORK/fs/app/config.json" || { echo "FAIL [$CASE] buy_with_coins missing"; fails=$((fails + 1)); }
